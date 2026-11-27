@@ -40,7 +40,8 @@ objects, `422` for validation errors. Timestamps are ISO-8601 UTC.
 | Method & path | Request → Response |
 |---|---|
 | `GET /api/projects/{project_id}/goal` | → `{goal: {...} \| null}` |
-| `PUT /api/projects/{project_id}/goal` | `GoalIn {goal_type: call\|writing\|signup\|meeting\|link, goal_text?, link?, surface?}` → the goal (upsert; bad type → 422) |
+| `PUT /api/projects/{project_id}/goal` | `GoalIn {goal_type: call\|writing\|signup\|meeting\|link, goal_text?, link?, surface?}` → the goal (upsert; bad type → 422). Legacy aliases are accepted and stored canonical: `book_call` → `call`, `get_replies` → `writing`, `get_signups` → `signup` |
+| `GET /api/projects/{project_id}/docs` | → `{docs: [...]}` — the project's indexed documents (`project_docs`: title, content, source_url), newest first; 404 for another user's project |
 
 ### Segments
 | Method & path | Request → Response |
@@ -48,6 +49,7 @@ objects, `422` for validation errors. Timestamps are ISO-8601 UTC.
 | `POST /api/projects/{project_id}/segments` | `SegmentIn {name?, pain?, use_case?, keywords[], positive_criteria[], negative_criteria[], example_clients[], decision_maker?, target_geo?, target_company_size?, daily_limit_usd?, target_lead_count?, max_rounds?, min_new_leads?, status?}` → segment (starts `draft`) |
 | `POST /api/projects/{project_id}/segments/from-chat` | `{messages: [{role, content}, ...]}` → segment draft built by the provider from the chat |
 | `GET /api/projects/{project_id}/segments` | → `{segments: [...]}` |
+| `GET /api/segments` | `?project_id=` (optional) → `{segments: [...]}` — flat alias of the nested route, same payload shape (used by the Segments and Leads pages) |
 | `GET /api/segments/{segment_id}` | → segment |
 | `PUT /api/segments/{segment_id}` | `SegmentIn` → updated segment |
 | `POST /api/segments/{segment_id}/approve` | → segment with `status: "active"` (the approval step for manual, chat-built and research-drafted segments) |
@@ -193,7 +195,7 @@ instructions.
 
 | Method & path | Request → Response |
 |---|---|
-| `GET /api/connect/providers` | → `{providers: [...]}` — catalog data merged with live status (installed / login signal / key + recorded test), active model, account hint |
+| `GET /api/connect/providers` | → `{providers: [...]}` — catalog data merged with live status (installed / login signal / key + recorded test), active model, account hint. Served from the fast status path: installed = PATH lookup, login = file checks, versions/local-server probes come from caches that a startup pre-warm thread and background probes keep warm — this endpoint never waits on a `--version` subprocess |
 | `GET /api/connect/providers/{id}` | → `{provider}` (404 unknown id) |
 | `GET /api/connect/providers/{id}/status` | → `{provider}` — fresh live status for one card (the UI polls this after Connect) |
 | `POST /api/connect/refresh` | → `{providers: [...]}` — re-detect everything |
@@ -203,6 +205,8 @@ instructions.
 | `GET /api/connect/chain` | → `{chain: [{entry, label, kind, usable, status, active}]}` — the live fallback chain with per-link state |
 | `GET /api/settings/general` | → `{general: {retention_days: 90, ...}}` |
 | `PUT /api/settings/general` | `{retention_days?, data?}` → `{general}` |
+| `GET /api/settings` | → `{settings: {...}}` — the general-settings store contents as one flat object (`name`, `default_daily_limit`, `heartbeat_enabled`, `retention{...}`, …); this is the aggregate the Settings page loads |
+| `PUT /api/settings` | flat settings body → `{settings: {...}}` — saves into the same general store as `/general` (no separate store) |
 
 ## Websites — `app/api/websites_api.py` (prefix `/api/websites`)
 

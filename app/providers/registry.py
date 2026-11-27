@@ -26,6 +26,7 @@ from .anthropic import AnthropicProvider
 from .cli_bridge import CLIBridgeProvider
 from .cli_bridge import login_status as cli_login_status
 from .cli_bridge import status as cli_status
+from .cli_bridge import status_fast as cli_status_fast
 from .mock import MockProvider
 from .openai_compat import OpenAICompatProvider
 
@@ -281,13 +282,21 @@ def mask_key(key: str) -> str:
 
 
 # ------------------------------------------------------------------- probes
-def ollama_reachable() -> bool:
+# Fast-path cap for local-server HTTP probes: the plain providers/chain
+# GET path must never sit on a multi-second timeout for a server that is
+# not running, so its probes are capped at 300ms. Results share the same
+# caches as the full probes, so a fast probe also seeds _build_named /
+# get_provider (and the startup pre-warm's full probe refreshes them).
+FAST_LOCAL_PROBE_TIMEOUT = 0.3
+
+
+def ollama_reachable(timeout: float = 2.0) -> bool:
     now = time.time()
     if _ollama_cache["ok"] is not None and now - _ollama_cache["at"] < OLLAMA_CACHE_TTL:
         return bool(_ollama_cache["ok"])
     ok = False
     try:
-        with httpx.Client(timeout=2.0) as client:
+        with httpx.Client(timeout=timeout) as client:
             resp = client.get(OLLAMA_PROBE_URL)
             ok = resp.status_code == 200
     except Exception:
@@ -297,7 +306,7 @@ def ollama_reachable() -> bool:
     return ok
 
 
-def llamacpp_reachable() -> bool:
+def llamacpp_reachable(timeout: float = 1.0) -> bool:
     """Honest local probe for a llama.cpp server, like ollama_reachable().
 
     GET {base_url}/models with a ~1s timeout, result cached. A saved key
@@ -312,7 +321,7 @@ def llamacpp_reachable() -> bool:
     base = (entry.get("base_url") or PRESETS["llamacpp"]["base_url"]).rstrip("/")
     ok = False
     try:
-        with httpx.Client(timeout=1.0) as client:
+        with httpx.Client(timeout=timeout) as client:
             resp = client.get(f"{base}/models")
             ok = resp.status_code == 200
     except Exception:
@@ -462,13 +471,53 @@ def test_provider(name: str) -> dict:
 
 
 # -------------------------------------------------------------------- status
-def list_provider_status() -> list[dict]:
-    """Status for every known provider — safe for the settings UI (no raw keys)."""
+def prewarm_provider_status() -> dict:
+    """Compute the FULL provider status snapshot once (startup pre-warm).
+
+    Runs the real --version probes and the local-server probes and leaves
+    every cache warm (cli_bridge status + version caches, ollama /
+    llamacpp probe caches, the provider-resolution cache), so the first
+    Connect/Models page load is served by the fast path from warm data —
+    including real version strings. Called from a daemon thread at
+    startup (app.main); never raises to its caller beyond normal errors,
+    which the thread wrapper logs and swallows.
+    """
+    clis = cli_status()  # full probe: fills status + version caches
+    ollama_ok = ollama_reachable()
+    llamacpp_ok = llamacpp_reachable()
+    statuses = list_provider_status()
+    active = get_provider()
+    return {
+        "providers": len(statuses),
+        "clis_installed": [c["name"] for c in clis if c.get("installed")],
+        "ollama_reachable": ollama_ok,
+        "llamacpp_reachable": llamacpp_ok,
+        "active": active.name,
+    }
+
+
+def list_provider_status(fast: bool = False) -> list[dict]:
+    """Status for every known provider — safe for the settings UI (no raw keys).
+
+    fast=True is the page-load path: CLI detection is shutil.which only
+    (versions come from the probe cache, '' until the pre-warm/Refresh
+    probe lands), login state is still read fresh, and the local-server
+    probes are capped at FAST_LOCAL_PROBE_TIMEOUT. fast=False keeps the
+    original full synchronous probing (Refresh, pre-warm, settings).
+    """
     keys = _stored_keys()
     prefs = get_engine_prefs()
+    if fast:
+        # Seed the shared probe caches FIRST (<=300ms each) so the
+        # get_provider() resolution below reuses them instead of paying
+        # the full probe timeouts.
+        ollama_ok = ollama_reachable(timeout=FAST_LOCAL_PROBE_TIMEOUT)
+        llamacpp_reachable(timeout=FAST_LOCAL_PROBE_TIMEOUT)
+        clis = {c["name"]: c for c in cli_status_fast()}
+    else:
+        clis = {c["name"]: c for c in cli_status()}
+        ollama_ok = ollama_reachable()
     active = get_provider()
-    clis = {c["name"]: c for c in cli_status()}
-    ollama_ok = ollama_reachable()
 
     out: list[dict] = []
     out.append({
@@ -517,7 +566,8 @@ def list_provider_status() -> list[dict]:
                       else "API key from environment" if api_key
                       else "No API key configured")
         else:
-            available = llamacpp_reachable()
+            available = (llamacpp_reachable(timeout=FAST_LOCAL_PROBE_TIMEOUT)
+                         if fast else llamacpp_reachable())
             detail = (f"llama.cpp server answering at {preset['base_url']}"
                       if available else
                       f"llama.cpp server not reachable at {preset['base_url']} "
@@ -549,12 +599,12 @@ def list_provider_status() -> list[dict]:
         "free_tier": "Paid (no free tier)",
         "free_models": [],
     })
-    _enrich_status(out, keys, prefs, clis)
+    _enrich_status(out, keys, prefs, clis, fast=fast)
     return out
 
 
 def _enrich_status(out: list[dict], keys: dict, prefs: dict,
-                   clis: dict | None = None) -> None:
+                   clis: dict | None = None, fast: bool = False) -> None:
     """Merge catalog data + honest connection state into status entries.
 
     Adds: id, label, cost, cost_note, logo, connect_kind, connected,
@@ -563,7 +613,8 @@ def _enrich_status(out: list[dict], keys: dict, prefs: dict,
     """
     tests = get_provider_tests()
     if clis is None:
-        clis = {c["name"]: c for c in cli_status()}
+        clis = {c["name"]: c for c in
+                (cli_status_fast() if fast else cli_status())}
     for entry in out:
         raw_name = entry.get("name", "")
         pid = raw_name[4:] if raw_name.startswith("cli:") else raw_name

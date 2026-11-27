@@ -149,6 +149,7 @@ async function refreshEngine() {
 function wireShell() {
   document.getElementById('logout-btn').addEventListener('click', async function () {
     try { await apiPost('/api/auth/logout'); } catch (e) { /* session may already be gone */ }
+    setSessionHint(false);
     OE.user = null; showAuth();
   });
   document.getElementById('user-chip').addEventListener('click', function () { location.hash = '#/settings'; });
@@ -234,6 +235,7 @@ async function showAuth() {
       try {
         const res = await api('POST', isLogin ? '/api/auth/login' : '/api/auth/register', payload, { allow401: true });
         OE.user = (res && (res.user || res)) || null;
+        if (OE.user) setSessionHint(true);
         await bootApp();
         toast(isLogin ? 'Welcome back' : 'Account created — welcome to OpenExplee', 'success');
       } catch (err) {
@@ -325,12 +327,35 @@ async function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
-OE.onUnauthorized = function () { if (OE.user) { OE.user = null; showAuth(); toast('Session expired — please log in again', 'error'); } };
+OE.onUnauthorized = function () { setSessionHint(false); if (OE.user) { OE.user = null; showAuth(); toast('Session expired — please log in again', 'error'); } };
+
+/* V2-P2-9a: the session cookie is httponly and /api/auth/status carries no
+   session flag, so boot keeps a non-sensitive local hint that THIS browser
+   completed a login. Combined with the status check it gates the /me probe:
+   a logged-out visit never calls /api/auth/me. */
+function setSessionHint(on) {
+  try {
+    if (on) localStorage.setItem('oe_session_hint', '1');
+    else localStorage.removeItem('oe_session_hint');
+  } catch (e) { /* private mode */ }
+}
+function hasSessionHint() {
+  try { return localStorage.getItem('oe_session_hint') === '1'; } catch (e) { return false; }
+}
 
 async function bootApp() {
   if (!OE.user) {
-    try { const me = await api('GET', '/api/auth/me', null, { allow401: true }); OE.user = me && (me.user || me); }
-    catch (e) { OE.user = null; }
+    /* Status FIRST: registration_open means no accounts exist yet, so no
+       session can exist either. /api/auth/me is probed only when a session
+       is possible (accounts exist + this browser logged in before). */
+    let st = null;
+    try { st = await api('GET', '/api/auth/status', null, { allow401: true }); } catch (e) { st = null; }
+    const sessionPossible = hasSessionHint() && !(st && st.registration_open);
+    if (sessionPossible) {
+      try { const me = await api('GET', '/api/auth/me', null, { allow401: true }); OE.user = me && (me.user || me); }
+      catch (e) { OE.user = null; }
+    }
+    if (OE.user) setSessionHint(true); else setSessionHint(false);
   }
   if (!OE.user || !OE.user.id && !OE.user.email) { OE.user = null; showAuth(); return; }
   showApp();
@@ -433,8 +458,10 @@ ROUTES.dashboard = async function () {
       return '<div class="stat-card"><div class="micro-label">' + esc(c.label) + '</div><div class="stat-value">' + fmtNum(c.value) + '</div></div>';
     }).join('') + '</div>' +
     '<div class="split-2fr1fr section"><div class="card"><div class="section-head"><h3>GTM funnel</h3><div class="spacer"></div><a class="btn btn-ghost btn-sm" href="#/analytics">Full analytics</a></div>' +
+    /* V2-P2-9d: bars only here — the identical stage table lives on the
+       Analytics page; rendering it twice was pure duplication. */
     (analyticsRes.status === 'rejected' ? errorPanel(analyticsRes.reason) : funnelHtml) +
-    '<table class="data" aria-label="Funnel data"><tbody>' + stages.map(function (s, i) { return '<tr><td>' + esc(s.label) + '</td><td class="num">' + fmtNum(stageVals[i]) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+    '</div>' +
     '<div class="card"><h3 style="margin-bottom:8px">Your next step</h3><p class="muted">' + esc(nextStep.text) + '</p>' + nextStep.btn +
     '<div style="margin-top:16px"><div class="micro-label" style="margin-bottom:6px">Engine</div><div class="small">' + esc(OE.engine ? (OE.engine.provider || OE.engine.engine_name || OE.engine.status || 'reported by /api/system/engine-status') : 'Status unavailable') + '</div></div></div></div>' +
     '<div class="section"><div class="section-head"><h3>Recent tasks</h3><div class="spacer"></div><a class="btn btn-ghost btn-sm" href="#/tasks">All tasks</a></div>' + tasksHtml + '</div>';
@@ -494,7 +521,10 @@ function renderChatMessages() {
       const draft = meta.segment_proposal || meta.segment || meta.proposal || {};
       await withBusy(b, async function () {
         try {
-          if (draft.id) await apiPost('/api/segments/' + draft.id + '/approve', {});
+          /* The chat backend persists proposals as draft segments and puts
+             their id in meta.segment_id — approve that row, don't duplicate. */
+          const draftId = draft.id || meta.segment_id;
+          if (draftId) await apiPost('/api/segments/' + draftId + '/approve', {});
           else await apiPost('/api/segments', Object.assign({}, draft, { project_id: OE.currentProjectId }));
           toast('Segment approved and saved', 'success');
           b.textContent = 'Approved'; b.disabled = true;
@@ -526,17 +556,18 @@ ROUTES.chat = async function () {
     '<div class="list-row"><span>Lead search tasks</span><div class="spacer" style="flex:1"></div><span class="pill">after segment</span></div>' +
     '<p class="small muted">Past chats and agent runs live under <a href="#/tasks">Tasks</a>. Agent behaviour is configured under <a href="#/agents">Agents</a>.</p></aside></div>';
   renderChatMessages();
-  /* Load history for the current project if the backend exposes sessions. */
+  /* Load history for the current project from the canonical chat API
+     (gtm_api.py: GET/POST /api/chat/sessions, /{id}/messages). */
   try {
-    const res = await apiGet('/api/agents/chat/sessions' + projectQs());
+    const res = await apiGet('/api/chat/sessions' + projectQs());
     const sessions = asArray(res, ['sessions', 'items']);
     if (sessions.length) {
       chatState.sessionId = sessions[0].id;
-      const msgs = await apiGet('/api/agents/chat/sessions/' + chatState.sessionId + '/messages');
+      const msgs = await apiGet('/api/chat/sessions/' + chatState.sessionId + '/messages');
       chatState.messages = asArray(msgs, ['messages', 'items']);
       renderChatMessages();
     }
-  } catch (e) { /* chat history endpoint optional — composer still posts to /api/agents/chat */ }
+  } catch (e) { /* chat history unavailable — the composer creates a session on first send */ }
   const send = async function () {
     const ta = document.getElementById('chat-input');
     const text = ta.value.trim();
@@ -547,16 +578,23 @@ ROUTES.chat = async function () {
     chatState.busy = true;
     const btn = document.getElementById('chat-send'); btn.disabled = true; btn.textContent = 'Working…';
     try {
-      const res = await apiPost('/api/agents/chat', { message: text, project_id: OE.currentProjectId, session_id: chatState.sessionId });
+      /* Canonical flow: ensure a session exists, then post the message to
+         /api/chat/sessions/{id}/messages with {content}. */
+      if (!chatState.sessionId) {
+        const s = await apiPost('/api/chat/sessions', { project_id: OE.currentProjectId ? Number(OE.currentProjectId) : null });
+        const sess = (s && s.session) || s;
+        if (sess && sess.id !== undefined) chatState.sessionId = sess.id;
+      }
+      const res = await apiPost('/api/chat/sessions/' + chatState.sessionId + '/messages', { content: text });
       if (res) {
         if (res.session_id) chatState.sessionId = res.session_id;
         const reply = res.reply || res.message || res.content || (res.assistant_message && res.assistant_message.content) || '';
-        const meta = res.meta || (res.segment_proposal ? { segment_proposal: res.segment_proposal } : (res.segment ? { segment_proposal: res.segment } : {}));
+        const meta = (res.assistant_message && res.assistant_message.meta) || res.meta || (res.segment_proposal ? { segment_proposal: res.segment_proposal } : (res.segment ? { segment_proposal: res.segment } : {}));
         if (reply || meta.segment_proposal) chatState.messages.push({ role: 'assistant', content: reply || 'Here is the segment draft:', meta: meta });
         else if (Array.isArray(res.messages)) { chatState.messages = res.messages; }
       }
     } catch (e) {
-      chatState.messages.push({ role: 'assistant', content: 'Backend module unavailable: the chat endpoint (' + (e.path || '/api/agents/chat') + ') returned: ' + e.message, meta: {} });
+      chatState.messages.push({ role: 'assistant', content: 'Backend module unavailable: the chat endpoint (' + (e.path || '/api/chat/sessions') + ') returned: ' + e.message, meta: {} });
     }
     chatState.busy = false;
     btn.disabled = false; btn.textContent = 'Send';
@@ -674,6 +712,22 @@ ROUTES.tasks = async function () {
 };
 
 /* ---------- Projects ---------- */
+/* V2-P1-8: shared delete-project flow — confirm via the standard modal,
+   DELETE, clear OE.currentProjectId when it pointed at the deleted project,
+   then back to the Projects list. */
+async function deleteProjectFlow(project) {
+  if (!project || project.id === undefined) return;
+  if (!(await confirmModal('Delete this project?', '“' + (project.name || 'This project') + '” and its segments, leads and profile docs on this machine will be permanently deleted. This cannot be undone.', 'Delete project'))) return;
+  try {
+    await apiDel('/api/projects/' + encodeURIComponent(project.id));
+    if (String(OE.currentProjectId) === String(project.id)) OE.setProject(null);
+    closeModal();
+    toast('Project deleted', 'success');
+    await refreshProjects();
+    location.hash = '#/projects';
+    if (parseHash().name === 'projects') route();
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
 /* Project create/edit — one form. Create kicks off research on the backend;
    edit saves the same fields via PUT /api/projects/{id}. */
 async function projectFormModal(existing) {
@@ -685,20 +739,30 @@ async function projectFormModal(existing) {
     : '';
   const txt = function (v) { return Array.isArray(v) ? v.join('\n') : (v || ''); };
   const m = openModal('<div class="modal-head"><h3>' + (isEdit ? 'Edit project' : 'New project') + '</h3><div class="spacer"></div><button class="btn btn-ghost btn-sm" data-close>Close</button></div>' +
-    '<form id="pf-form">' +
-    fieldHtml('pf-name', 'Name', '<input class="input" id="pf-name" type="text" placeholder="e.g. Acme Consulting" value="' + escAttr(existing ? (existing.name || '') : '') + '">', 'Shown in the sidebar switcher and on reports.') +
-    fieldHtml('pf-url', 'Website URL', '<input class="input" id="pf-url" type="url" placeholder="https://yourcompany.com" value="' + escAttr(existing ? (existing.website_url || '') : '') + '">', 'The agent crawls this site during research to build the business profile.') +
-    fieldHtml('pf-desc', 'Description', '<textarea class="input" id="pf-desc" rows="2" placeholder="What does this business do, in one or two sentences?">' + esc(existing ? (existing.description || '') : '') + '</textarea>') +
-    fieldHtml('pf-services', 'Services offered', '<textarea class="input" id="pf-services" rows="3" placeholder="One service per line">' + esc(existing ? txt(existing.services) : '') + '</textarea>', 'One service per line — research and segment drafts are built from these.') +
-    fieldHtml('pf-audience', 'Target audience', '<input class="input" id="pf-audience" type="text" placeholder="e.g. Dental clinics with 2–10 staff in the US" value="' + escAttr(existing ? txt(existing.target_audience) : '') + '">', 'Who you sell to — industries, company size, roles.') +
-    fieldHtml('pf-tone', 'Tone / brand notes', '<input class="input" id="pf-tone" type="text" placeholder="e.g. Direct and friendly, no hype" value="' + escAttr(existing ? txt(existing.tone_notes) : '') + '">', 'How outreach for this project should sound.') +
-    fieldHtml('pf-details', 'Anything else the agent should know', '<textarea class="input" id="pf-details" rows="3" placeholder="Pricing, proof points, offers, things to avoid…">' + esc(existing ? txt(existing.details) : '') + '</textarea>') +
-    fieldHtml('pf-email', 'Email account for this project', '<select class="input" id="pf-email"><option value="">None — use my default account</option>' +
+    /* V2-P2-9b: the field list scrolls inside .modal-scroll; the action row
+       is a sticky footer, so the submit button stays reachable at 1280x800.
+       Only Name is required by the backend (ProjectIn) — everything else is
+       honestly marked optional. */
+    '<form id="pf-form"><div class="modal-scroll">' +
+    fieldHtml('pf-name', 'Name *', '<input class="input" id="pf-name" type="text" required placeholder="e.g. Acme Consulting" value="' + escAttr(existing ? (existing.name || '') : '') + '">', 'Required — shown in the sidebar switcher and on reports.') +
+    fieldHtml('pf-url', 'Website URL (optional)', '<input class="input" id="pf-url" type="url" placeholder="https://yourcompany.com" value="' + escAttr(existing ? (existing.website_url || '') : '') + '">', 'The agent crawls this site during research to build the business profile.') +
+    fieldHtml('pf-desc', 'Description (optional)', '<textarea class="input" id="pf-desc" rows="2" placeholder="What does this business do, in one or two sentences?">' + esc(existing ? (existing.description || '') : '') + '</textarea>') +
+    fieldHtml('pf-services', 'Services offered (optional)', '<textarea class="input" id="pf-services" rows="3" placeholder="One service per line">' + esc(existing ? txt(existing.services) : '') + '</textarea>', 'One service per line — research and segment drafts are built from these.') +
+    fieldHtml('pf-audience', 'Target audience (optional)', '<input class="input" id="pf-audience" type="text" placeholder="e.g. Dental clinics with 2–10 staff in the US" value="' + escAttr(existing ? txt(existing.target_audience) : '') + '">', 'Who you sell to — industries, company size, roles.') +
+    fieldHtml('pf-tone', 'Tone / brand notes (optional)', '<input class="input" id="pf-tone" type="text" placeholder="e.g. Direct and friendly, no hype" value="' + escAttr(existing ? txt(existing.tone_notes) : '') + '">', 'How outreach for this project should sound.') +
+    fieldHtml('pf-details', 'Anything else the agent should know (optional)', '<textarea class="input" id="pf-details" rows="3" placeholder="Pricing, proof points, offers, things to avoid…">' + esc(existing ? txt(existing.details) : '') + '</textarea>') +
+    fieldHtml('pf-email', 'Email account for this project (optional)', '<select class="input" id="pf-email"><option value="">None — use my default account</option>' +
       emailAccounts.map(function (a) { return '<option value="' + esc(a.id) + '"' + (String(a.id) === String(boundId) ? ' selected' : '') + '>' + esc(a.label || a.email_address) + ' (' + esc(a.email_address) + ')</option>'; }).join('') + '</select>', 'Outreach and replies for this project send from this mailbox.') +
+    (isEdit ? '<div style="margin-top:16px;border-top:1px solid var(--border);padding-top:16px"><div class="micro-label" style="margin-bottom:6px">Danger zone</div>' +
+      '<button type="button" class="btn btn-danger" id="pf-delete">Delete project</button>' +
+      '<p class="small muted" style="margin:6px 0 0">Permanently deletes this project and its data on this machine.</p></div>' : '') +
+    '</div>' +
     '<div id="pf-error"></div>' +
-    '<div class="row-actions" style="justify-content:flex-end"><button type="button" class="btn btn-secondary" data-close>Cancel</button>' +
+    '<div class="row-actions modal-actions" style="justify-content:flex-end"><button type="button" class="btn btn-secondary" data-close>Cancel</button>' +
     '<button type="submit" class="btn btn-primary">' + (isEdit ? 'Save changes' : 'Create project & research') + '</button></div></form>', { wide: true });
   m.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeModal); });
+  const pfDelete = m.querySelector('#pf-delete');
+  if (pfDelete) pfDelete.addEventListener('click', function () { deleteProjectFlow(existing); });
   m.querySelector('#pf-form').addEventListener('submit', async function (e) {
     e.preventDefault();
     const btn = e.target.querySelector('button[type="submit"]');
@@ -884,7 +948,10 @@ ROUTES.project = async function (id) {
     try { docs = asArray(await apiGet('/api/projects/' + encodeURIComponent(id) + '/docs'), ['docs', 'items', 'documents']); } catch (e) { /* docs endpoint optional */ }
   }
   try { goal = await apiGet('/api/projects/' + encodeURIComponent(id) + '/goal'); if (goal && goal.goal) goal = goal.goal; }
-  catch (e) { goalErr = e; }
+  catch (e) { goalErr = e; goal = null; }
+  /* V2-P1-7b: an empty/blank goal payload means NO goal is saved — it must
+     never render as "Goal set". Only a payload with real goal data counts. */
+  if (goal && !goal.goal_type && !goal.id && !goal.link && !goal.goal_text && !goal.surface) goal = null;
   /* Step data — everything below is reorganised EXISTING sections; the
      loads are the same endpoints the standalone pages already use. */
   let segments = [];
@@ -898,6 +965,13 @@ ROUTES.project = async function (id) {
     const wh = (w.domain || '').replace(/^www\./, '') || hostOf(w.url || '');
     return !!(projHost && wh && (wh === projHost || wh.endsWith('.' + projHost) || projHost.endsWith('.' + wh)));
   });
+  /* V2-P1-7d: never render the same site twice — dedupe by normalised URL. */
+  const normSiteUrl = function (u) { return String(u || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, ''); };
+  const seenSiteKeys = {};
+  for (let si = projSites.length - 1; si >= 0; si--) {
+    const sk = normSiteUrl(projSites[si].url || projSites[si].domain || projSites[si].id);
+    if (seenSiteKeys[sk]) projSites.splice(si, 1); else seenSiteKeys[sk] = 1;
+  }
   /* Crawled pages, when the website detail response carries them. */
   for (const w of projSites) {
     if (!Array.isArray(w.pages) && !Array.isArray(w.crawled_pages)) {
@@ -919,36 +993,57 @@ ROUTES.project = async function (id) {
   let sequences = [];
   try { sequences = asArray(await apiGet('/api/outreach/sequences' + projectQs()), ['sequences', 'items']); } catch (e) { /* step 4 degrades */ }
   const boundAccounts = Array.isArray(project.email_accounts) ? project.email_accounts : [];
+  /* Canonical backend GOAL_TYPES (app/gtm/goal.py): call/writing/signup/
+     meeting/link — the frontend must send these values, never UI aliases. */
   const goalTypes = [
-    { v: 'book_call', label: 'Book a call' }, { v: 'get_replies', label: 'Get replies' }, { v: 'get_signups', label: 'Get signups' },
+    { v: 'call', label: 'Book a call' }, { v: 'writing', label: 'Get replies' }, { v: 'signup', label: 'Get signups' },
+    { v: 'meeting', label: 'Book a meeting' }, { v: 'link', label: 'Send to a link' },
   ];
   /* ---- 4-step stepper state (from data already loaded) ---- */
+  /* V2-P1-7a: Step 1 is Done ONLY when research finished AND pages/docs are
+     actually indexed — a linked website URL alone is not completion. */
+  const researchStatus = String(project.research_status || '');
+  const researchRunning = researchStatus === 'running' || researchStatus === 'pending';
+  const pagesIndexed = projSites.reduce(function (n, w) {
+    if (w.pages_count !== undefined && w.pages_count !== null) return n + (Number(w.pages_count) || 0);
+    const ps = Array.isArray(w.pages) ? w.pages : (Array.isArray(w.crawled_pages) ? w.crawled_pages : []);
+    return n + ps.length;
+  }, 0) + docs.length;
   const stepDone = {
-    1: !!(projSites.length || project.website_url || project.domain || project.research_profile || docs.length),
+    1: researchStatus === 'done' && pagesIndexed > 0,
     2: !!(goal && segments.length),
     3: leadCount > 0,
     4: boundAccounts.length > 0,
   };
+  const stepBusy = { 1: researchRunning && !stepDone[1] };
   const stepStatus = {
-    1: projSites.length ? projSites.length + ' website(s) linked to this project' + (docs.length ? ' · ' + docs.length + ' profile doc(s)' : '') : 'Add the project website under Knowledge & Pages so agents can learn the business.',
+    1: stepDone[1] ? projSites.length + ' website(s) linked to this project · ' + pagesIndexed + ' page(s)/doc(s) indexed' : (researchRunning ? 'Research is ' + (researchStatus === 'running' ? 'running' : 'queued') + ' — indexing the website; this step completes when pages are indexed.' : 'Add the project website under Knowledge & Pages so agents can learn the business.'),
     2: (goal ? 'Goal set (' + (goal.goal_type || 'custom') + ')' : 'Goal not set yet') + ' · ' + segments.length + ' segment(s) for this project',
     3: leadCount > 0 ? fmtNum(leadCount) + ' lead(s) found for this project' : 'No leads yet — run a search from a segment (Step 2), then find emails here.',
     4: boundAccounts.length ? 'Sending as ' + (boundAccounts[0].email_address || boundAccounts[0].label || 'bound account') : 'No dedicated email account bound — your default account is used.',
   };
   const stepNames = { 1: 'Business & Website', 2: 'Goal & Audience', 3: 'Leads & Emails', 4: 'Outreach & Mailbox' };
+  /* V2-P1-7c: the active step survives re-renders (pollResearch calls
+     route() on completion) — persisted per project in localStorage. */
+  const stepStorageKey = 'oe_project_step_' + id;
+  let activeStep = 1;
+  try { activeStep = Number(localStorage.getItem(stepStorageKey)) || 1; } catch (e) { /* private mode */ }
+  if (activeStep < 1 || activeStep > 4) activeStep = 1;
   const stepperHtml = '<div class="card section" id="project-stepper"><div class="stepper" role="tablist" aria-label="Project setup steps">' +
     [1, 2, 3, 4].map(function (n) {
-      return '<button type="button" class="step-btn' + (n === 1 ? ' active' : '') + '" data-step="' + n + '" role="tab" aria-selected="' + (n === 1) + '">' +
+      const pillCls = stepDone[n] ? 'success' : (stepBusy[n] ? 'info' : '');
+      const pillTxt = stepDone[n] ? 'Done' : (stepBusy[n] ? 'In progress' : 'To do');
+      return '<button type="button" class="step-btn' + (n === activeStep ? ' active' : '') + '" data-step="' + n + '" role="tab" aria-selected="' + (n === activeStep) + '">' +
         '<span class="pill info">Step ' + n + '</span><span class="step-name">' + stepNames[n] + '</span>' +
-        '<span class="pill ' + (stepDone[n] ? 'success' : '') + '">' + (stepDone[n] ? 'Done' : 'To do') + '</span></button>';
-    }).join('') + '</div><p class="small muted" id="step-status" style="margin:10px 0 0">' + esc(stepStatus[1]) + '</p></div>';
+        '<span class="pill ' + pillCls + '">' + pillTxt + '</span></button>';
+    }).join('') + '</div><p class="small muted" id="step-status" style="margin:10px 0 0">' + esc(stepStatus[activeStep]) + '</p></div>';
 
   /* ---- Step 1 panel: profile + research + Knowledge & Pages ---- */
   const siteCardHtml = function (w) {
     const pages = Array.isArray(w.pages) ? w.pages : (Array.isArray(w.crawled_pages) ? w.crawled_pages : []);
     return '<div class="card" style="margin-bottom:12px" data-site-card="' + esc(w.id) + '">' +
       '<div class="section-head"><div style="min-width:0"><strong>' + esc(w.domain || w.url || 'Website') + '</strong>' +
-      '<div class="small mono muted">' + esc(w.url || '') + '</div>' + (w.error ? '<div class="small" style="color:var(--danger)">' + esc(w.error) + '</div>' : '') + '</div>' +
+      '<div class="small mono muted url-wrap">' + esc(w.url || '') + '</div>' + (w.error ? '<div class="small" style="color:var(--danger)">' + esc(w.error) + '</div>' : '') + '</div>' +
       '<div class="spacer"></div>' + statusPill(w.status) +
       '<button class="btn btn-secondary btn-sm" data-reindex2="' + esc(w.id) + '">Re-index</button></div>' +
       '<div class="small muted">Pages: ' + fmtNum(w.pages_count !== undefined && w.pages_count !== null ? w.pages_count : pages.length) + ' · Last indexed: ' + fmtDate(w.last_indexed_at) + '</div>' +
@@ -970,20 +1065,29 @@ ROUTES.project = async function (id) {
     '<button class="btn btn-primary" type="submit">Add &amp; index</button></div><div id="web-add-result" style="margin-top:10px"></div></form>' +
     '<div style="margin-top:14px">' +
     (projSites.length ? projSites.map(siteCardHtml).join('') : emptyState('No websites for this project yet', 'Add the project website above — indexing drafts the profile docs your agents write from.', '')) +
-    '</div></div>';
-  const panel1 = '<div class="step-panel" id="panel-step1">' +
+    '</div>' +
+    /* V2-P1-7e: manual-description fallback — the remedy when extraction
+       warns (SPA/JS sites): saves into the project via the same PUT the
+       Edit project modal uses. */
+    '<form id="manual-desc-form" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px">' +
+    '<div class="field" style="margin:0"><label for="manual-desc">Add a short description manually</label>' +
+    '<textarea class="input" id="manual-desc" rows="3" placeholder="What does this business do, who is it for, and what does it sell?">' + esc(project.description || '') + '</textarea>' +
+    '<div class="helper">Saved as the project description — the business memory agents read. Use this when the website text could not be extracted automatically.</div></div>' +
+    '<div id="manual-desc-result" style="margin-top:8px"></div>' +
+    '<button class="btn btn-secondary" type="submit" style="margin-top:8px">Save description</button></form></div>';
+  const panel1 = '<div class="step-panel" id="panel-step1"' + (activeStep === 1 ? '' : ' hidden') + '>' +
     '<div class="split-2fr1fr section"><div><div class="card"><h3 style="margin-bottom:8px">Profile docs</h3>' +
     (docs.length ? docs.map(function (d) {
       return '<details class="disclosure" style="margin-bottom:8px"><summary>' + esc(d.title || 'Untitled doc') + '</summary><div class="disc-body"><div class="small">' + nl2br(d.content || '') + '</div>' + (d.source_url ? '<div class="small muted">Source: <span class="mono">' + esc(d.source_url) + '</span></div>' : '') + '</div></details>';
     }).join('') : '<p class="muted small">No profile docs returned for this project yet. Index the site under Knowledge &amp; Pages below and let research draft them.</p>') +
     '</div><div style="margin-top:16px">' + researchCardHtml(project) + '</div></div>' +
     '<aside class="card"><h3 style="margin-bottom:8px">Company profile</h3>' +
-    '<dl class="kv"><dt>Domain</dt><dd class="mono">' + esc(project.domain || '—') + '</dd><dt>Website</dt><dd class="mono">' + esc(project.website_url || '—') + '</dd><dt>Status</dt><dd>' + statusPill(project.status || 'active') + '</dd><dt>Created</dt><dd>' + fmtDate(project.created_at) + '</dd></dl>' +
+    '<dl class="kv"><dt>Domain</dt><dd class="mono url-wrap">' + esc(project.domain || '—') + '</dd><dt>Website</dt><dd class="mono url-wrap">' + esc(project.website_url || '—') + '</dd><dt>Status</dt><dd>' + statusPill(project.status || 'active') + '</dd><dt>Created</dt><dd>' + fmtDate(project.created_at) + '</dd></dl>' +
     (project.description ? '<p class="small" style="margin-top:12px">' + esc(project.description) + '</p>' : '') +
     '</aside></div>' + knowledgeHtml + '</div>';
 
   /* ---- Step 2 panel: goal editor + segment builder entry points ---- */
-  const panel2 = '<div class="step-panel" id="panel-step2" hidden>' +
+  const panel2 = '<div class="step-panel" id="panel-step2"' + (activeStep === 2 ? '' : ' hidden') + '>' +
     '<div class="card section" id="goal-card" style="max-width:720px"><h3 style="margin-bottom:4px">Goal</h3>' +
     '<p class="small muted">Set the ONE conversion goal for this project. Outreach pulls its link from here.</p>' +
     (goalErr ? errorPanel(goalErr) :
@@ -1006,7 +1110,7 @@ ROUTES.project = async function (id) {
     '</div></div>';
 
   /* ---- Step 3 panel: project leads + Find Emails + CSV export ---- */
-  const panel3 = '<div class="step-panel" id="panel-step3" hidden>' +
+  const panel3 = '<div class="step-panel" id="panel-step3"' + (activeStep === 3 ? '' : ' hidden') + '>' +
     '<div class="card section"><div class="section-head"><h3>Project leads</h3><div class="spacer"></div>' +
     '<a class="btn btn-secondary btn-sm" href="/api/leads/export.csv' + qs({ project_id: id }) + '" download>Export CSV</a>' +
     '<a class="btn btn-primary btn-sm" href="#/leads">Open Leads</a></div>' +
@@ -1024,7 +1128,7 @@ ROUTES.project = async function (id) {
     '</div><div id="fe-result" style="margin-bottom:10px"></div><button class="btn btn-primary" type="submit">Find email</button></form></div></div>';
 
   /* ---- Step 4 panel: mailbox binding + sequences + approve/send entries ---- */
-  const panel4 = '<div class="step-panel" id="panel-step4" hidden>' +
+  const panel4 = '<div class="step-panel" id="panel-step4"' + (activeStep === 4 ? '' : ' hidden') + '>' +
     '<div class="split-1fr1fr section">' +
     '<div class="card"><h3 style="margin-bottom:8px">Mailbox</h3>' +
     (boundAccounts.length
@@ -1044,7 +1148,7 @@ ROUTES.project = async function (id) {
     }).join('') : '<p class="small muted">No sequences yet — create one in Outreach; its drafts land in the Outbox for approval.</p>') +
     '</div></div></div>';
 
-  view().innerHTML = pageHead(project.name || 'Project', project.domain || project.website_url || '', '<button class="btn btn-secondary" id="proj-edit">Edit project</button>') +
+  view().innerHTML = pageHead(project.name || 'Project', project.domain || project.website_url || '', '<button class="btn btn-secondary" id="proj-edit">Edit project</button> <button class="btn btn-danger" id="proj-delete">Delete</button>') +
     stepperHtml + panel1 + panel2 + panel3 + panel4;
 
   /* ---- Stepper wiring ---- */
@@ -1055,6 +1159,7 @@ ROUTES.project = async function (id) {
       b.setAttribute('aria-selected', String(on));
     });
     view().querySelectorAll('.step-panel').forEach(function (pn) { pn.hidden = pn.id !== 'panel-step' + n; });
+    try { localStorage.setItem(stepStorageKey, String(n)); } catch (e) { /* private mode */ }
     const st = document.getElementById('step-status');
     if (st) st.textContent = stepStatus[n] || '';
   };
@@ -1117,15 +1222,45 @@ ROUTES.project = async function (id) {
         catch (e1) { if (e1.status === 422 || e1.status === 400) r = await apiPost('/api/websites', { url: url }); else throw e1; }
         const site = (r && r.website) || null;
         toast('Website added — indexing queued', 'success');
+        const urlInput = document.getElementById('web-add-url');
+        if (urlInput) urlInput.value = '';
         if (site && site.id !== undefined) { out.innerHTML = ''; pollSite(site.id, r && r.task_id, out); }
         else route();
       } catch (err) { out.innerHTML = errorPanel(err); }
     });
   });
 
+  /* ---- Manual description wiring (V2-P1-7e) — same full-body PUT the
+     Edit project modal sends (ProjectIn requires name), description swapped. */
+  const mdForm = document.getElementById('manual-desc-form');
+  if (mdForm) mdForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    const out = document.getElementById('manual-desc-result');
+    const txt = function (v) { return Array.isArray(v) ? v.join('\n') : (v || ''); };
+    const boundId = (Array.isArray(project.email_accounts) && project.email_accounts[0]) ? project.email_accounts[0].id : (project.email_account_id || null);
+    const body = {
+      name: project.name || '',
+      website_url: project.website_url || '',
+      description: document.getElementById('manual-desc').value.trim(),
+      services: txt(project.services),
+      target_audience: txt(project.target_audience),
+      tone_notes: txt(project.tone_notes),
+      details: txt(project.details),
+      email_account_id: boundId ? Number(boundId) : null,
+    };
+    await withBusy(btn, async function () {
+      try {
+        await apiSave('/api/projects/' + encodeURIComponent(id), body);
+        toast('Description saved', 'success');
+        route();
+      } catch (err) { out.innerHTML = errorPanel(err); }
+    });
+  });
+
   /* ---- Goal form wiring (existing editor, now in Step 2) ---- */
   if (!goalErr) {
-    let selectedType = goal ? goal.goal_type : 'book_call';
+    let selectedType = goal ? goal.goal_type : 'call';
     view().querySelectorAll('[data-gt]').forEach(function (b) {
       b.addEventListener('click', function () {
         selectedType = b.dataset.gt;
@@ -1200,6 +1335,8 @@ ROUTES.project = async function (id) {
 
   const editBtn = document.getElementById('proj-edit');
   if (editBtn) editBtn.addEventListener('click', function () { projectFormModal(project); });
+  const delProjBtn = document.getElementById('proj-delete');
+  if (delProjBtn) delProjBtn.addEventListener('click', function () { deleteProjectFlow(project); });
   const bindBtn = document.getElementById('proj-bind-email');
   if (bindBtn) bindBtn.addEventListener('click', function () { projectFormModal(project); });
   const researchBtn = document.getElementById('research-run');
@@ -2720,7 +2857,7 @@ async function launchConnect(p, resultEl) {
 ROUTES.models = async function () {
   setTitle('Connect AI');
   stopConnectPolling();
-  view().innerHTML = pageHead('Connect AI', 'Connect your subscription CLIs and API keys. Logins and keys never leave this machine.', '<button class="btn btn-secondary" id="prov-refresh">Refresh status</button>') + skeletonRows(6);
+  view().innerHTML = pageHead('Connect AI', 'Connect your subscription CLIs and API keys. Logins and keys never leave this machine.', '<span class="pill" id="prov-checking">checking…</span> <button class="btn btn-secondary" id="prov-refresh">Refresh status</button>') + skeletonRows(6);
   document.getElementById('prov-refresh').addEventListener('click', function () { connectState.forceRefresh = true; route(); });
   let data = null, chainData = null, err = null;
   /* P1-7: a page visit reads ONLY the cached snapshot (GET providers +
@@ -2978,7 +3115,9 @@ function renderDoctor(data) {
 }
 ROUTES.doctor = async function () {
   setTitle('System Health');
-  view().innerHTML = pageHead('System Health', 'Diagnostics for this OpenExplee instance.') + skeletonRows(5);
+  /* V2-P1-6: page head + skeleton cards render IMMEDIATELY (same pattern as
+     the Dashboard) — the diagnostics fetch must not block first paint. */
+  view().innerHTML = pageHead('System Health', 'Diagnostics for this OpenExplee instance.') + skeletonCards(4);
   let data;
   try { data = await apiGet('/api/diagnostics'); }
   catch (e) { view().innerHTML = pageHead('System Health', '') + errorPanel(e, 'route()'); return; }

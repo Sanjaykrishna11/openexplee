@@ -422,3 +422,119 @@ pass: 109 passed, 1 xfailed, 0 failed** (baseline 94 + 15 net new tests).
 - Real OAuth logins and real CLI installs (npm network installs run on the
   user's machine; the install task flow is test-covered with fakes).
 - Pixel-level rendering of the stepper/sidebar/banner in a real browser.
+
+## Update 2026-11-28: post-commit live user audit v2 (commit `67a539e` → this pass)
+
+The user ran the shipped build **live on Windows 11** (real uvicorn + browser
+journey at 1280×800; Windows pytest: **109 passed, 1 xfailed, 0 failed** —
+all six former Windows failures confirmed fixed there) and filed a second
+audit. All 9 checklist items (V2-P0-1…V2-P2-9) were fixed in three parallel
+lanes (backend APIs / provider performance / frontend) plus a coordinator
+integration pass. **Full suite after this pass: 156 passed, 1 xfailed,
+0 failed** (baseline 109 + 47 new regression tests:
+`tests/test_audit_v2_api.py` 21, `tests/test_audit_v2_perf.py` 5,
+`tests/test_audit_v2_frontend.py` 21).
+
+### P0 — endpoint/contract breakages
+- **V2-P0-1 Goal 422.** Root cause: frontend sent `book_call`/`get_replies`/
+  `get_signups`, backend `GOAL_TYPES` is `call/writing/signup/meeting/link`.
+  Fixed on BOTH sides: `app/gtm/goal.py` gained `GOAL_ALIASES`
+  (`book_call→call`, `get_replies→writing`, `get_signups→signup`) normalised
+  inside `set_goal()` (unknown types still 422), and the frontend goal
+  selector now sends the five canonical values (labels unchanged; default
+  `book_call` → `call`).
+- **V2-P0-2 Segments 404.** Added `GET /api/segments` (optional
+  `project_id` filter) in `gtm_api.py`, returning the identical
+  `{segments: [...]}` shape as the nested route (kept). `#/segments`,
+  `#/leads` and Project Step 2 all work now.
+- **V2-P0-3 Settings 404.** Added `GET /api/settings` and `PUT
+  /api/settings` on the settings router, backed by the SAME general store
+  as `/general` (no parallel store). The aggregate is
+  `{settings: <flat general contents>}` — exactly what the page reads
+  (`name`, `default_daily_limit`, `heartbeat_enabled`, `retention{...}`).
+  Round-trip test cross-checks via `GET /api/settings/general`.
+- **V2-P0-4 Chat path + project docs.** Frontend chat now uses the
+  canonical `/api/chat/sessions` routes end-to-end (history, ensure-session
+  POST, messages POST; segment proposals read from the persisted draft's
+  `meta.segment_id` instead of a duplicate POST) — zero `agents/chat`
+  references remain. `GET /api/projects/{id}/docs` implemented for real
+  (`list_project_docs()` helper in `app/crawl/knowledge.py`; ownership →
+  404 for another user's project).
+
+### P1 — performance, layout, state
+- **V2-P1-5 Connect cold load (~20.7s on Windows) + grid overflow.** The
+  60s TTL cache from the last pass still let the FIRST cold snapshot spawn
+  every `--version` probe synchronously. Now split: the plain GET path
+  (`/providers`, `/chain`, Doctor) uses `cli_bridge.status_fast()` —
+  installed = `shutil.which` only, login = fresh file checks, versions
+  from a version cache (`""` until a probe lands), local-server probes
+  capped at 300ms on this path. A **startup pre-warm** daemon thread
+  (`registry.prewarm_provider_status()`, spawned in the lifespan, skipped
+  under pytest) runs the full parallel probes once at boot so the first
+  `#/models` visit is warm; the user-initiated Refresh endpoint remains
+  the only full synchronous refresh. A regression test pins the contract:
+  with fake CLIs whose `--version` sleeps 5s, both GETs answer <2s with
+  **zero** `--version` subprocesses. Sandbox measurements (fresh boot,
+  clean data dir): health ≈51ms first hit; providers 691ms immediate /
+  **40ms after the pre-warm window**, 29 providers. CSS: `.grid-2/3/4`
+  columns are `minmax(0,1fr)`, `.grid>*{min-width:0}`, `.prov-card`
+  min-width/overflow guards — the 212px overflow at 1280px is closed in
+  both themes (theme-agnostic stylesheet; tokens untouched). The page
+  shows a subtle "checking…" pill during background refresh instead of
+  blocking.
+- **V2-P1-6 Doctor blank ~6s.** `ROUTES.doctor` renders
+  `pageHead + skeletonCards(4)` immediately before awaiting
+  `/api/diagnostics` (Dashboard pattern), and the diagnostics providers
+  check now consumes the cached/fast status — no fresh probes.
+- **V2-P1-7 Project stepper truthfulness.** Step 1 is Done **only** when
+  `research_status === 'done'` AND pages were indexed (running/pending
+  shows "In progress"); the goal label can no longer claim "Goal set
+  (custom)" for an unsaved goal (404/empty payloads normalise to null →
+  "Goal not set yet"); the active step persists per project in
+  localStorage so `pollResearch()` re-renders no longer yank the user
+  back to Step 1; Add & index clears its input and the site list is
+  deduped by normalised URL; a **manual-description box** (textarea +
+  Save via the existing project PUT) sits in Knowledge & Pages so the
+  JS/SPA extraction warning has a real remedy; long URLs wrap via
+  `.url-wrap{overflow-wrap:anywhere}`.
+- **V2-P1-8 Delete project.** Danger-zone Delete button in the Edit
+  project modal + a delete action on the project page head, both through
+  one `deleteProjectFlow()` (existing confirm modal → `DELETE
+  /api/projects/{id}` → clears the current-project pointer if needed →
+  toast → back to `#/projects`). The projects-list cards are `<a>`
+  elements, so no button was nested inside them (invalid HTML) — the
+  modal/page-head placements cover the flow.
+
+### P2 — boot order + polish
+- **V2-P2-9.** `bootApp()` reads `/api/auth/status` FIRST and only probes
+  `/api/auth/me` when a session is possible (status's
+  `registration_open` ⇒ fresh install ⇒ no session; combined with a
+  non-sensitive persisted login hint since the session cookie is
+  httponly) — logged-out visits no longer log a 401. New/Edit Project
+  modal: `.modal` is flex-column with `max-height: calc(100vh - 96px)`,
+  the form scrolls in `.modal-scroll`, actions are a sticky footer
+  (submit reachable at 1280×800); Name is marked `Name *` + `required`
+  (the only backend-required field), everything else "(optional)".
+  Sidebar: `.sidebar nav` gained `min-height: 0` — the flex bug that let
+  an expanded Advanced group push core items off-screen; the nav now
+  scrolls internally. Funnel duplication: the Dashboard keeps the funnel
+  bars and drops the identical data table (Analytics keeps bars + table).
+
+### Verification (this pass)
+- Full suite (coordinator's own run): **156 passed, 1 xfailed** in 18.6s
+  (xfail = the same pre-existing mock-provider tool-call test).
+- Fresh-boot smoke (clean data dir, real uvicorn): register 200; health
+  fast; `GET /api/connect/providers` 40ms warm with 29 providers;
+  `GET /api/segments` 200; `GET /api/settings` 200.
+- UI rule held: `grep -rin "purple|gradient" frontend/` = 0; no theme
+  token values changed. `setup.bat` unchanged this pass (byte-identical
+  to the standalone copy — no refresh needed).
+
+### Honestly unverified (needs the user's environment)
+- The real-Windows 20.7s cold `#/models` load can only be re-measured on
+  the user's PC. What changed structurally: the synchronous GET path can
+  no longer wait on any `.cmd`-shim `--version` probe (counter-test
+  pinned), and a boot pre-warm fills the caches — but the 20.7s figure
+  itself was a Windows number and only Windows can confirm its death.
+- Pixel-level layout at exactly 1280×800 in a real browser (overflow fix
+  is standards-based CSS on the verified DOM, asserted by source tests).

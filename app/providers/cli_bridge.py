@@ -13,6 +13,7 @@ no readable auth signal (connected=None → "unknown", never faked True).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -24,6 +25,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .base import BaseProvider
+
+logger = logging.getLogger(__name__)
 
 # name -> headless invocation template ({prompt} is passed as a single argv).
 # argv[0] is resolved through CLI_BINARIES at runtime (e.g. Antigravity's
@@ -429,6 +432,39 @@ def clear_status_cache() -> None:
         _status_cache["at"] = 0.0
         _status_cache["key"] = None
         _status_cache["data"] = None
+    with _version_lock:
+        _version_cache["key"] = None
+        _version_cache["versions"] = {}
+
+
+# ------------------------------------------------------------ version cache
+# Versions are the ONLY part of status that needs a subprocess, and on
+# Windows the node-based CLIs (qwen/copilot .cmd shims) make even parallel
+# --version probes slow. So versions live in their own cache, filled by
+# the full status() probe (startup pre-warm / Refresh / any direct call),
+# while the fast path (status_fast) reads them without ever spawning a
+# subprocess — a version is "" until the background probe lands.
+_version_cache: dict = {"key": None, "versions": {}}
+_version_lock = threading.Lock()
+_probe_thread: threading.Thread | None = None
+_probe_thread_lock = threading.Lock()
+
+
+def _cached_version(name: str) -> str:
+    """Last probed version for a CLI under the current env key, or ''."""
+    with _version_lock:
+        if _version_cache["key"] != _status_cache_key():
+            return ""
+        return _version_cache["versions"].get(name, "")
+
+
+def _store_version(name: str, version: str) -> None:
+    key = _status_cache_key()
+    with _version_lock:
+        if _version_cache["key"] != key:
+            _version_cache["key"] = key
+            _version_cache["versions"] = {}
+        _version_cache["versions"][name] = version
 
 
 def _status_one(name: str) -> dict:
@@ -440,6 +476,7 @@ def _status_one(name: str) -> dict:
     if path:
         version = _probe_version(
             path, meta.get("version_args") or ["--version"])
+        _store_version(name, version)
     return {
         "name": name,
         "installed": bool(path),
@@ -477,18 +514,76 @@ def status(force_refresh: bool = False) -> list[dict]:
             _status_cache["at"] = time.monotonic()
             _status_cache["key"] = key
             _status_cache["data"] = base
-    out = []
-    for entry in base:
-        login = login_status(entry["name"])
-        merged = dict(entry)
-        merged.update({
-            "connected": login["connected"],
-            "login_signal": login["signal"],
-            "account": login["account"],
-            "login_mode": login["login_mode"],
-        })
-        out.append(merged)
-    return out
+    return [_merge_login(entry) for entry in base]
+
+
+def _merge_login(entry: dict) -> dict:
+    """Attach FRESH login state (file/env checks only — never cached, so
+    Connect polling flips a card the moment a login lands on disk)."""
+    login = login_status(entry["name"])
+    merged = dict(entry)
+    merged.update({
+        "connected": login["connected"],
+        "login_signal": login["signal"],
+        "account": login["account"],
+        "login_mode": login["login_mode"],
+    })
+    return merged
+
+
+def _status_one_fast(name: str) -> dict:
+    """Fast detection for one CLI: shutil.which ONLY (no subprocess).
+
+    The version comes from the version cache — '' until a full probe
+    (startup pre-warm, Refresh, or a direct status() call) has landed.
+    """
+    meta = CLI_META.get(name, {})
+    path = _resolved_binary(name)
+    return {
+        "name": name,
+        "installed": bool(path),
+        "path": path or "",
+        "label": meta.get("label", name),
+        "free_tier": meta.get("free_tier", ""),
+        "install_hint": meta.get("install_hint", ""),
+        "version": _cached_version(name) if path else "",
+    }
+
+
+def status_fast() -> list[dict]:
+    """Provider status WITHOUT any subprocess or version probing.
+
+    installed = shutil.which only; login state = fresh file/env checks;
+    version = whatever the last full probe cached ('' until then). This
+    is the path the plain GET /api/connect/providers + /chain endpoints
+    and the Doctor's providers check use — on a cold Windows box the
+    full probe measured ~20s, this answers in milliseconds.
+    """
+    return [_merge_login(_status_one_fast(name)) for name in CLI_ORDER]
+
+
+def _background_probe() -> None:
+    try:
+        status(force_refresh=True)
+    except Exception as exc:  # a probe failure must never surface
+        logger.warning("CLI version background probe failed: %s", exc)
+
+
+def kick_background_probe() -> bool:
+    """Start the full --version probe on a daemon thread (idempotent).
+
+    Returns True when a new thread was started. The probe updates the
+    status + version caches when it completes; callers never wait on it.
+    """
+    global _probe_thread
+    with _probe_thread_lock:
+        if _probe_thread is not None and _probe_thread.is_alive():
+            return False
+        _probe_thread = threading.Thread(
+            target=_background_probe, name="openexplee-cli-version-probe",
+            daemon=True)
+        _probe_thread.start()
+        return True
 
 
 def first_available() -> str | None:

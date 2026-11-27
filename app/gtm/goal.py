@@ -5,6 +5,10 @@ from ._common import now, rowdict
 
 GOAL_TYPES = ("call", "writing", "signup", "meeting", "link")
 
+# Friendly names the frontend / users may send; stored value stays canonical.
+GOAL_ALIASES = {"book_call": "call", "get_replies": "writing",
+                "get_signups": "signup"}
+
 
 def get_goal(project_id: int) -> dict | None:
     from app.db import get_conn
@@ -16,6 +20,7 @@ def get_goal(project_id: int) -> dict | None:
 def set_goal(project_id: int, goal_type: str, goal_text: str = "", link: str = "",
              surface: str = "") -> dict:
     from app.db import get_conn
+    goal_type = GOAL_ALIASES.get(goal_type, goal_type)
     if goal_type not in GOAL_TYPES:
         raise ValueError(f"goal_type must be one of {GOAL_TYPES}, got {goal_type!r}")
     ts = now()

@@ -240,6 +240,17 @@ def index_website(website_id: int, user_id: int | None = None) -> dict:
         return {"website_id": website_id, "status": "failed", "error": str(exc)}
 
 
+def list_project_docs(project_id: int) -> list[dict]:
+    """All project_docs rows for one project, newest first. These are the
+    docs index_website() writes (business-profile doc + one per page)."""
+    from app.db import get_conn
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM project_docs WHERE project_id = ? ORDER BY id DESC",
+            (project_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
 # ------------------------------------------------------- async indexing (Flow-1)
 def _handle_website_index_task(task: dict) -> dict:
     """Worker handler for kind='website_index': run the index, backfill a

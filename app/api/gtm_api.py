@@ -212,6 +212,23 @@ def list_project_segments(project_id: int, user=Depends(get_current_user)):
     return {"segments": segments.list_segments(project_id)}
 
 
+@router.get("/api/segments")
+def list_segments_alias(project_id: int | None = None,
+                        user=Depends(get_current_user)):
+    """Flat alias the frontend calls as /api/segments?project_id=N — same
+    payload shape as the nested project route above."""
+    return {"segments": segments.list_segments(project_id)}
+
+
+@router.get("/api/projects/{project_id}/docs")
+def list_project_docs(project_id: int, user=Depends(get_current_user)):
+    project = projects.get_project(project_id)
+    if project is None or project.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="project not found")
+    from app.crawl.knowledge import list_project_docs as _list_docs
+    return {"docs": _list_docs(project_id)}
+
+
 @router.get("/api/segments/{segment_id}")
 def get_segment(segment_id: int, user=Depends(get_current_user)):
     s = segments.get_segment(segment_id)

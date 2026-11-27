@@ -34,6 +34,30 @@ ROUTER_MODULES = [
     "app.api.connect_api",
 ]
 
+def _prewarm_provider_status() -> None:
+    """Thread target: compute the provider status snapshot once so the
+    first Connect/Models page load is served from warm caches (the full
+    --version probes on Windows measured ~20s cold). Swallows/logs every
+    failure — a failed pre-warm only means a slower first page load."""
+    try:
+        from app.providers import registry
+
+        summary = registry.prewarm_provider_status()
+        logger.info("Provider status pre-warm complete: %s", summary)
+    except Exception as exc:  # never break startup
+        logger.warning("Provider status pre-warm failed: %s", exc)
+
+
+def start_provider_prewarm() -> threading.Thread:
+    """Spawn the provider pre-warm daemon thread (cheap, idempotent —
+    the snapshot is cache writes only). Returns the started thread."""
+    thread = threading.Thread(target=_prewarm_provider_status,
+                              name="openexplee-provider-prewarm",
+                              daemon=True)
+    thread.start()
+    return thread
+
+
 def _startup() -> None:
     init_db()
     logger.info("OpenExplee database ready")
@@ -88,6 +112,18 @@ def _startup() -> None:
             logger.info("Doctor startup auto-fix scheduled (delayed 4s)")
         except Exception as exc:  # never break boot
             logger.warning("Doctor startup auto-fix skipped: %s", exc)
+    # Provider status pre-warm: a daemon thread computes the full status
+    # snapshot (real --version probes + local-server probes) in the
+    # background so the first #/models visit hits warm caches instead of
+    # paying ~20s of cold probing on Windows. Never blocks startup;
+    # skipped under pytest like the worker/autofix above (tests call
+    # start_provider_prewarm() directly when they want it).
+    if "pytest" not in sys.modules:
+        try:
+            start_provider_prewarm()
+            logger.info("Provider status pre-warm started (background)")
+        except Exception as exc:  # never break boot
+            logger.warning("Provider status pre-warm skipped: %s", exc)
 
 
 def _shutdown() -> None:

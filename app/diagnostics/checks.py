@@ -326,10 +326,14 @@ def check_email_accounts(user_id=None, settings_obj=None) -> dict:
 
 def check_providers(user_id=None, settings_obj=None) -> dict:
     from ..providers import registry
-    from ..providers.cli_bridge import status as cli_status
+    from ..providers.cli_bridge import status_fast as cli_status_fast
 
-    statuses = registry.list_provider_status()
-    clis = cli_status()
+    # Cached/fast snapshot ONLY: the Doctor runs at startup and on page
+    # loads, so it must never spawn fresh --version subprocess probes —
+    # versions/installed state come from the cli_bridge caches (filled
+    # by the startup pre-warm / Refresh), login state is still fresh.
+    statuses = registry.list_provider_status(fast=True)
+    clis = cli_status_fast()
     active = next((s for s in statuses if s.get("active")), None)
     active_name = (active or {}).get("name") or registry.get_provider().name
     cli_installed = [c["name"] for c in clis if c.get("installed")]

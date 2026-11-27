@@ -32,7 +32,10 @@ h3{font-size:16px;line-height:24px;font-weight:700;color:var(--text);margin:0}
 .project-switcher .ps-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .project-switcher .ps-sub{font-size:11px;color:var(--text-muted)}
 .ps-dot{width:8px;height:8px;border-radius:var(--radius-full);background:var(--accent);flex:0 0 8px}
-.sidebar nav{flex:1;overflow-y:auto;padding:0 8px}
+/* min-height:0 is what actually lets this flex child shrink and scroll
+   internally — without it, expanding Advanced pushes the footer (and the
+   core items' scroll range) off the bottom of the fixed sidebar. */
+.sidebar nav{flex:1;min-height:0;overflow-y:auto;padding:0 8px}
 .nav-group-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--sidebar-muted);padding:16px 8px 6px}
 .nav-item{display:flex;align-items:center;gap:10px;height:36px;padding:0 8px;border-radius:var(--radius-md);color:var(--sidebar-text);font-size:13.5px;font-weight:500;margin-bottom:2px;border-left:2px solid transparent}
 .nav-item:hover{background:var(--sidebar-hover);text-decoration:none;color:var(--sidebar-active-text)}
@@ -93,9 +96,12 @@ textarea.input{min-height:88px;resize:vertical}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:16px}
 .card-title{font-size:14px;font-weight:600;color:var(--text)}
 .grid{display:grid;gap:16px}
-.grid-2{grid-template-columns:repeat(2,1fr)} .grid-3{grid-template-columns:repeat(3,1fr)} .grid-4{grid-template-columns:repeat(4,1fr)}
-.split-2fr1fr{display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start}
-.split-1fr1fr{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}
+.grid-2{grid-template-columns:repeat(2,minmax(0,1fr))} .grid-3{grid-template-columns:repeat(3,minmax(0,1fr))} .grid-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+/* Grid children must be allowed to shrink below their content size, or a
+   long unbroken string in one card pushes the whole grid past <main>. */
+.grid>*{min-width:0}
+.split-2fr1fr{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
+.split-1fr1fr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
 .stat-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:16px}
 .stat-value{font-size:28px;font-weight:700;color:var(--text);font-family:var(--font-body);font-variant-numeric:tabular-nums;line-height:1.2}
 .section{margin-bottom:24px}
@@ -199,9 +205,15 @@ pre.code{background:var(--surface-muted);border:1px solid var(--border);border-r
 
 /* ---------- Modal / toast ---------- */
 .modal-backdrop{position:fixed;inset:0;background:var(--backdrop);z-index:100;display:flex;align-items:flex-start;justify-content:center;padding:48px 16px;overflow-y:auto}
-.modal{background:var(--surface);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);width:100%;max-width:560px;padding:24px}
+.modal{background:var(--surface);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);width:100%;max-width:560px;padding:24px;display:flex;flex-direction:column;max-height:calc(100vh - 96px)}
 .modal.wide{max-width:760px}
-.modal-head{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.modal-head{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex:0 0 auto}
+/* Long forms scroll their field list (.modal-scroll) while the action row
+   (.modal-actions) stays pinned as a sticky footer — the submit button is
+   reachable even at short viewports (1280x800). */
+.modal form{display:flex;flex-direction:column;min-height:0}
+.modal-scroll{overflow-y:auto;min-height:0;padding-right:4px}
+.modal-actions{position:sticky;bottom:0;background:var(--surface);padding-top:12px;flex:0 0 auto}
 .modal-head .spacer{flex:1}
 #toasts{position:fixed;bottom:20px;right:20px;z-index:1000;display:flex;flex-direction:column;gap:8px;max-width:380px}
 .toast{background:var(--text);color:var(--surface);border-radius:var(--radius-md);padding:12px 16px;font-size:13.5px;box-shadow:var(--shadow-md);display:flex;gap:10px;align-items:flex-start}
@@ -217,7 +229,8 @@ pre.code{background:var(--surface-muted);border:1px solid var(--border);border-r
 .auth-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg)}
 
 /* ---------- Provider cards (Connect page) ---------- */
-.prov-card{display:flex;flex-direction:column;gap:10px}
+.prov-card{display:flex;flex-direction:column;gap:10px;min-width:0}
+.prov-card .small,.prov-card .prov-name{overflow-wrap:anywhere}
 .prov-head{display:flex;align-items:center;gap:12px}
 .prov-logo{height:34px;min-width:34px;padding:4px 7px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface-muted);color:var(--text);display:flex;align-items:center;justify-content:center;flex:0 0 auto;overflow:hidden}
 .prov-logo img{height:20px;width:auto;max-width:76px;object-fit:contain;display:block}
@@ -242,7 +255,7 @@ select.input.prov-model{min-height:38px}
   .sidebar .nav-item span.lbl,.sidebar .nav-group-label,.sidebar-brand .brand-name,.project-switcher .ps-text,.sidebar-footer .ep-text{display:none}
   .nav-item{justify-content:center}
   .project-switcher{justify-content:center}
-  .grid-4{grid-template-columns:repeat(2,1fr)} .grid-3{grid-template-columns:repeat(2,1fr)}
+  .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))} .grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}
   .split-2fr1fr,.split-1fr1fr,.dual-pane{grid-template-columns:1fr}
   main#view{padding:20px}
 }
@@ -291,6 +304,9 @@ button.nav-advanced-toggle:hover{background:var(--sidebar-hover);color:var(--sid
 .step-btn.active{border-color:var(--accent);background:var(--accent-soft)}
 .step-btn .step-name{font-weight:700;color:var(--text);flex:1}
 .step-panel[hidden]{display:none}
+
+/* Long URLs / unbroken values wrap instead of overflowing their card. */
+.url-wrap{overflow-wrap:anywhere;word-break:break-word}
 
 /* Small inline spinner for install / indexing progress. */
 .spinner{width:14px;height:14px;flex:0 0 14px;border-radius:var(--radius-full);border:2px solid var(--border-strong);border-top-color:var(--accent);animation:oe-spin .8s linear infinite}

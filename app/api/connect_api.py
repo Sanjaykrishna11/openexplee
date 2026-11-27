@@ -38,9 +38,13 @@ router = APIRouter(prefix="/api/connect", tags=["connect"])
 
 
 # ------------------------------------------------------------------ helpers
-def _status_map() -> dict[str, dict]:
+def _status_map(fast: bool = True) -> dict[str, dict]:
+    """Provider status snapshot. The default is the FAST path (which-only
+    CLI detection, cached versions, <=300ms local probes) — plain page
+    loads must never wait on --version subprocesses. Only the Refresh
+    endpoint asks for fast=False (full synchronous probing)."""
     out: dict[str, dict] = {}
-    for entry in registry.list_provider_status():
+    for entry in registry.list_provider_status(fast=fast):
         out[entry.get("id") or entry.get("name", "")] = entry
     return out
 
@@ -77,12 +81,12 @@ def _merged(provider_id: str, status: dict | None) -> dict:
     return merged
 
 
-def _one(provider_id: str) -> dict:
+def _one(provider_id: str, fast: bool = True) -> dict:
     provider_id = (provider_id or "").strip().lower()
     if provider_id not in catalog.CATALOG:
         raise HTTPException(status_code=404,
                             detail=f"Unknown provider '{provider_id}'")
-    return _merged(provider_id, _status_map().get(provider_id))
+    return _merged(provider_id, _status_map(fast=fast).get(provider_id))
 
 
 class ModelIn(BaseModel):
@@ -120,7 +124,7 @@ def refresh(user=Depends(get_current_user)):
     from ..providers.cli_bridge import status as _cli_status
 
     _cli_status(force_refresh=True)
-    statuses = _status_map()
+    statuses = _status_map(fast=False)
     providers = [_merged(pid, statuses.get(pid)) for pid in catalog.CATALOG]
     audit.log(user["id"], "connect.refresh", {})
     return {"providers": providers, "active": registry.get_provider().name}
@@ -544,8 +548,11 @@ def set_model(provider_id: str, payload: ModelIn,
 def chain(user=Depends(get_current_user)):
     prefs = registry.get_engine_prefs()
     keys = registry._stored_keys()
-    active = registry.get_provider()
+    # Fast snapshot FIRST: its <=300ms local probes seed the shared
+    # ollama/llamacpp caches, so the resolution + per-link _build_named
+    # below reuse them instead of paying full probe timeouts.
     statuses = _status_map()
+    active = registry.get_provider()
     links = []
     for entry_name in prefs["priority"]:
         pid = entry_name[4:] if entry_name.startswith("cli:") else entry_name

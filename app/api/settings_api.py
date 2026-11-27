@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from .. import audit
 from ..db import get_conn
@@ -66,6 +66,21 @@ class EngineIn(BaseModel):
 
 
 class GeneralIn(BaseModel):
+    retention_days: int | None = None
+    data: dict | None = None
+
+
+class SettingsRootIn(BaseModel):
+    """Body the Settings page saves to PUT /api/settings (flat fields):
+    name, default_daily_limit, heartbeat_enabled, retention{...}. Extra
+    keys are kept (the general store is free-form); `data` merges like
+    PUT /general and `retention_days` mirrors the legacy field."""
+    model_config = ConfigDict(extra="allow")
+
+    name: str | None = None
+    default_daily_limit: int | None = None
+    heartbeat_enabled: bool | None = None
+    retention: dict | None = None
     retention_days: int | None = None
     data: dict | None = None
 
@@ -184,6 +199,39 @@ def test_provider_key(name: str, user=Depends(get_current_user)):
     audit.log(user["id"], "settings.provider_keys.test",
               {"provider": name, "ok": result["ok"]})
     return {"provider": name, "ok": result["ok"], "message": result["message"]}
+
+
+def _general_view() -> dict:
+    general = _get_setting("general", {}) or {}
+    if not isinstance(general, dict):
+        general = {}
+    general.setdefault("retention_days", 90)
+    return general
+
+
+@router.get("")
+def get_settings_root(user=Depends(get_current_user)):
+    """Aggregate the Settings page loads from GET /api/settings: it reads
+    `.settings` (if present) as a flat object — name, default_daily_limit,
+    heartbeat_enabled, retention{task_logs_days, search_cache_days,
+    memory_days} — which is exactly the general store's contents."""
+    general = _general_view()
+    return {"settings": general, "general": general}
+
+
+@router.put("")
+def put_settings_root(payload: SettingsRootIn, user=Depends(get_current_user)):
+    """Save target for the Settings page (apiSave -> PUT /api/settings)."""
+    general = _general_view()
+    updates = payload.model_dump(exclude_none=True)
+    data = updates.pop("data", None)
+    if data:
+        general.update(data)
+    general.update(updates)
+    general.setdefault("retention_days", 90)
+    _put_setting("general", general)
+    audit.log(user["id"], "settings.general.update", general)
+    return {"settings": general, "general": general}
 
 
 @router.get("/general")
