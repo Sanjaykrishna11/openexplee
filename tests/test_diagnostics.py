@@ -334,6 +334,12 @@ def test_restore_defaults_fix(auth_client):
         with get_conn() as conn:
             conn.execute(
                 "DELETE FROM app_settings WHERE key IN ('engine', 'general')")
-            for key, value in saved.items():
-                if value is not None:
-                    doctor_checks.put_setting(key, value)
+        # put_setting() writes on its OWN connection, so it must run AFTER
+        # the block above has committed: calling it from inside the block
+        # deadlocks on SQLite's writer lock (the outer connection's
+        # uncommitted DELETE is still holding it) and surfaces after
+        # busy_timeout as sqlite3.OperationalError: database is locked —
+        # the exact failure seen on Windows.
+        for key, value in saved.items():
+            if value is not None:
+                doctor_checks.put_setting(key, value)

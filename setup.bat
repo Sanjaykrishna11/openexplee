@@ -3,38 +3,95 @@ setlocal EnableDelayedExpansion
 title OpenExplee - One Click Setup
 cd /d "%~dp0"
 
+REM ============================================================
+REM   OpenExplee - one-click setup (Windows)
+REM
+REM   Default (fast):  setup.bat
+REM     Python check -> app environment -> requirements -> start
+REM     the app -> open http://localhost:8000 in your browser.
+REM     Nothing else is installed.
+REM
+REM   Optional extras (only when you ask for them):
+REM     setup.bat --with-clis
+REM       Also install the AI CLI toolchain: Node.js LTS, Git,
+REM       the npm CLIs (Claude Code, Codex, OpenCode, Gemini CLI,
+REM       Kilo Code, Qwen Code, Muse CLI, Continue),
+REM       Goose and Antigravity. Kiro CLI is a manual install
+REM       (https://kiro.dev) - the script prints the note.
+REM     setup.bat --with-aider
+REM       Also install Aider, into an ISOLATED .venv-aider
+REM       environment. Aider is never installed into the app
+REM       .venv. (You can also install it later from inside the
+REM       app, on the Connect Accounts page.)
+REM
+REM   Every step first checks what is already installed and
+REM   skips it - nothing already on your PC is changed.
+REM ============================================================
+
+set "WITH_CLIS="
+set "WITH_AIDER="
+:parse_args
+if "%~1"=="" goto :args_done
+if /i "%~1"=="--with-clis" set "WITH_CLIS=1"
+if /i "%~1"=="--with-aider" set "WITH_AIDER=1"
+shift
+goto :parse_args
+:args_done
+
 echo ============================================================
 echo   OpenExplee - One Click Setup
-echo   Pehle check hoga: jo cheez pehle se installed hai,
-echo   usay SKIP kar diya jayega - usay chheda nahi jayega.
+echo   First it checks what is already installed.
+echo   Anything already installed is SKIPPED, never changed.
 echo ============================================================
 echo.
 
-set "APP_URL=http://localhost:8000"
-set "HEALTH_URL=http://localhost:8000/api/system/health"
 set "SUMMARY="
+
+REM ================= Config file (.env) =================
+if not exist ".env" (
+  if exist ".env.example" copy /y ".env.example" ".env" >nul
+  echo   Created the config file (.env).
+) else (
+  echo   Config file (.env) already exists - SKIP
+)
+
+REM ================= Port: env var, then .env, then 8000 =================
+set "PORT="
+if defined OPENEXPLEE_PORT set "PORT=%OPENEXPLEE_PORT%"
+if not defined PORT (
+  if exist ".env" (
+    for /f "tokens=2 delims==" %%B in ('findstr /b /c:"OPENEXPLEE_PORT=" ".env" 2^>nul') do set "PORT=%%B"
+  )
+)
+if not defined PORT set "PORT=8000"
+for /f "tokens=* delims= " %%X in ("!PORT!") do set "PORT=%%X"
+set "OPENEXPLEE_PORT=!PORT!"
+set "APP_URL=http://localhost:!PORT!"
+set "HEALTH_URL=http://localhost:!PORT!/api/system/health"
 
 REM ================= 0) App already running? =================
 call :check_health
 if "!HEALTH!"=="200" (
-  echo OpenExplee pehle se chal raha hai.
-  echo Browser mein khol raha hoon: %APP_URL%
+  echo OpenExplee is already running.
+  echo Opening it in your browser: %APP_URL%
   start "" "%APP_URL%"
   echo.
-  echo Done. Ye window band kar sakte hain.
+  echo Done. You can close this window.
   pause
   exit /b 0
 )
 if "!HEALTH!"=="other" (
-  echo [ERROR] Port 8000 kisi aur program ke paas hai,
-  echo         aur wo OpenExplee nahi hai. Wo program band
-  echo         karke ye file dobara chalain.
+  echo [ERROR] Port !PORT! is being used by another program,
+  echo         and that program is not OpenExplee. Close that
+  echo         program, then run this file again. Or set a
+  echo         different port first, for example:
+  echo           set OPENEXPLEE_PORT=8001
   pause
   exit /b 1
 )
 
-REM ================= 1) Python (3.12 ya us se UPPER koi bhi) =================
-echo [1/6] Python check kar raha hoon...
+REM ================= 1) Python (3.12 or ANY newer version) =================
+echo [Step 1] Checking Python...
 call :find_python
 if defined PYEXE (
   for /f "delims=" %%V in ('!PYEXE! --version 2^>^&1') do set "PYVER=%%V"
@@ -42,7 +99,7 @@ if defined PYEXE (
   set "SUMMARY=!SUMMARY!  Python (!PYVER!) ... already installed, skipped\n"
   goto :python_done
 )
-echo   Python 3.12+ nahi mila - install kar raha hoon...
+echo   Python 3.12+ was not found - installing it now...
 where winget >nul 2>&1
 if !errorlevel!==0 (
   winget install -e --id Python.Python.3.12 --scope user --silent --accept-source-agreements --accept-package-agreements
@@ -51,19 +108,20 @@ if !errorlevel!==0 (
 )
 if not defined PYEXE (
   set "PY_INSTALLER=%TEMP%\python-3.12.10-amd64.exe"
-  echo   python.org se download kar raha hoon...
+  echo   Downloading Python from python.org...
   powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile '%PY_INSTALLER%'"
   if exist "!PY_INSTALLER!" (
-    echo   Install kar raha hoon (PATH mein khud add hoga)...
+    echo   Installing Python (it adds itself to PATH)...
     "!PY_INSTALLER!" /quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 Include_pip=1 Include_test=0
     call :refresh_path
     call :find_python
   )
 )
 if not defined PYEXE (
-  echo [ERROR] Python install nahi ho saka.
-  echo Internet check karke dobara chalain, ya khud install karein:
-  echo https://www.python.org  (install mein "Add Python to PATH" tick karein)
+  echo [ERROR] Python could not be installed.
+  echo Check your internet connection and run this file again,
+  echo or install Python yourself from:
+  echo https://www.python.org  (tick "Add Python to PATH" during install)
   pause
   exit /b 1
 )
@@ -73,8 +131,21 @@ set "SUMMARY=!SUMMARY!  Python (!PYVER!) ... installed\n"
 :python_done
 echo.
 
-REM ================= 2) Node.js LTS (npm CLIs ke liye) =================
-echo [2/6] Node.js check kar raha hoon...
+REM ================= Optional: AI CLI toolchain (--with-clis) =================
+if not defined WITH_CLIS (
+  echo [Optional] AI CLI toolchain SKIPPED.
+  echo   The app does not need it to run. To install Node.js,
+  echo   Git and the AI CLIs as well, run:  setup.bat --with-clis
+  echo   You can also install any single tool later from inside
+  echo   the app, on the Connect Accounts page.
+  set "SUMMARY=!SUMMARY!  AI CLI toolchain ... skipped (run setup.bat --with-clis to install)\n"
+  goto :toolchain_done
+)
+echo [Optional] Installing the AI CLI toolchain (--with-clis)...
+echo.
+
+REM ---- Node.js LTS (needed for the npm CLIs) ----
+echo Node.js: checking...
 set "NODE_OK="
 where node >nul 2>&1 && (
   node -e "process.exit(parseInt(process.versions.node.split('.')[0])>=18?0:1)" >nul 2>&1 && set "NODE_OK=1"
@@ -85,7 +156,7 @@ if defined NODE_OK (
   set "SUMMARY=!SUMMARY!  Node.js (!NODEVER!) ... already installed, skipped\n"
   goto :node_done
 )
-echo   Node.js nahi mila - install kar raha hoon...
+echo   Node.js was not found - installing it now...
 where winget >nul 2>&1
 if !errorlevel!==0 (
   winget install -e --id OpenJS.NodeJS.LTS --scope user --silent --accept-source-agreements --accept-package-agreements
@@ -106,15 +177,16 @@ if !errorlevel!==0 (
   echo   Installed: Node !NODEVER!
   set "SUMMARY=!SUMMARY!  Node.js (!NODEVER!) ... installed\n"
 ) else (
-  echo   [WARN] Node.js install nahi ho saka - CLI tools skip honge,
-  echo          lekin app chalega. Baad mein https://nodejs.org se laga lein.
+  echo   [WARN] Node.js could not be installed - the CLI tools
+  echo          will be skipped, but the app will still run.
+  echo          You can install it later from https://nodejs.org
   set "SUMMARY=!SUMMARY!  Node.js ... FAILED (CLI tools skipped)\n"
 )
 :node_done
 echo.
 
-REM ================= 3) Git =================
-echo [3/6] Git check kar raha hoon...
+REM ---- Git ----
+echo Git: checking...
 where git >nul 2>&1
 if !errorlevel!==0 (
   for /f "delims=" %%V in ('git --version') do set "GITVER=%%V"
@@ -131,17 +203,17 @@ if !errorlevel!==0 (
     echo   Installed: Git
     set "SUMMARY=!SUMMARY!  Git ... installed\n"
   ) else (
-    echo   [WARN] Git install nahi ho saka (optional hai, app chalega).
+    echo   [WARN] Git could not be installed (it is optional - the app will still run).
     set "SUMMARY=!SUMMARY!  Git ... FAILED (optional)\n"
   )
 )
 echo.
 
-REM ================= 4) CLI tools (jo hai wo SKIP) =================
-echo [4/6] AI CLI tools check kar raha hoon (jo installed hai wo skip)...
+REM ---- npm CLI tools (installed ones are skipped) ----
+echo AI CLI tools: checking (installed ones are skipped)...
 where npm >nul 2>&1
 if !errorlevel! neq 0 (
-  echo   npm nahi mila - saare npm CLI tools skip.
+  echo   npm was not found - skipping all npm CLI tools.
   set "SUMMARY=!SUMMARY!  CLI tools ... skipped (no npm)\n"
   goto :cli_done
 )
@@ -167,7 +239,7 @@ if !errorlevel!==0 (
     echo   Installed: Goose
     set "SUMMARY=!SUMMARY!  Goose ... installed\n"
   ) else (
-    echo   [WARN] Goose install nahi ho saka (optional).
+    echo   [WARN] Goose could not be installed (optional).
     set "SUMMARY=!SUMMARY!  Goose ... FAILED (optional)\n"
   )
 )
@@ -185,13 +257,13 @@ if !errorlevel!==0 (
     echo   Installed: Antigravity
     set "SUMMARY=!SUMMARY!  Antigravity ... installed\n"
   ) else (
-    echo   [WARN] Antigravity auto-install nahi ho saka.
-    echo          Manual: https://antigravity.google  (app install karein, CLI sath ata hai)
+    echo   [WARN] Antigravity could not be installed automatically.
+    echo          Manual install: https://antigravity.google  (install the app - the CLI comes with it)
     set "SUMMARY=!SUMMARY!  Antigravity ... MANUAL (antigravity.google)\n"
   )
 )
 
-REM Kiro CLI - winget
+REM Kiro CLI - winget, otherwise a manual note
 where kiro-cli >nul 2>&1
 if !errorlevel!==0 (
   echo   Already installed - SKIP: Kiro CLI
@@ -205,30 +277,31 @@ if !errorlevel!==0 (
     echo   Installed: Kiro CLI
     set "SUMMARY=!SUMMARY!  Kiro CLI ... installed\n"
   ) else (
-    echo   [WARN] Kiro CLI auto-install nahi ho saka. Manual: https://kiro.dev
+    echo   [NOTE] Kiro CLI needs a manual install: https://kiro.dev
     set "SUMMARY=!SUMMARY!  Kiro CLI ... MANUAL (kiro.dev)\n"
   )
 )
 :cli_done
 echo.
+:toolchain_done
 
-REM ================= 5) App environment + requirements =================
-echo [5/6] App setup kar raha hoon...
+REM ================= 2) App environment + requirements =================
+echo [Step 2] Setting up the app...
 if exist ".venv\Scripts\python.exe" (
   .venv\Scripts\python.exe -c "import sys" >nul 2>&1
   if !errorlevel!==0 (
-    echo   Environment already exists - SKIP (usay chheda nahi jayega)
+    echo   App environment already exists - SKIP (it is not changed)
   ) else (
-    echo   Purana environment kharab hai - naya bana raha hoon...
+    echo   The old app environment is broken - creating a fresh one...
     rmdir /s /q .venv
     !PYEXE! -m venv .venv
   )
 ) else (
-  echo   Environment bana raha hoon (!PYEXE! se)...
+  echo   Creating the app environment (using !PYEXE!)...
   !PYEXE! -m venv .venv
 )
 if not exist ".venv\Scripts\python.exe" (
-  echo [ERROR] Environment nahi ban saka.
+  echo [ERROR] The app environment could not be created.
   pause
   exit /b 1
 )
@@ -240,43 +313,58 @@ if exist "!STAMP!" fc /b "requirements.txt" "!STAMP!" >nul 2>&1 && set "NEED_INS
 if "!NEED_INSTALL!"=="0" (
   echo   Requirements already installed - SKIP
 ) else (
-  echo   Requirements install kar raha hoon (pehli dafa waqt lagega)...
+  echo   Installing requirements (the first time takes a little while)...
   "!VPY!" -m pip install --upgrade pip
   "!VPY!" -m pip install -r requirements.txt
   if !errorlevel! neq 0 (
-    echo [ERROR] Requirements install fail. Internet check karke dobara chalain.
+    echo [ERROR] Requirements failed to install. Check your internet connection and run this file again.
     pause
     exit /b 1
   )
   copy /y "requirements.txt" "!STAMP!" >nul
 )
-
-REM Aider - app ke environment mein (agar pehle se hai to SKIP)
-"!VPY!" -m pip show aider-chat >nul 2>&1
-if !errorlevel!==0 (
-  echo   Already installed - SKIP: Aider
-  set "SUMMARY=!SUMMARY!  Aider ... already installed, skipped\n"
-) else (
-  "!VPY!" -m pip install aider-chat >nul 2>&1
-  if !errorlevel!==0 (
-    echo   Installed: Aider
-    set "SUMMARY=!SUMMARY!  Aider ... installed\n"
-  ) else (
-    echo   [WARN] Aider install nahi ho saka (optional).
-    set "SUMMARY=!SUMMARY!  Aider ... FAILED (optional)\n"
-  )
-)
-
-if not exist ".env" (
-  if exist ".env.example" copy /y ".env.example" ".env" >nul
-  echo   Config file bana di hai.
-) else (
-  echo   Config already exists - SKIP
-)
 echo.
 
-REM ================= 6) Start app =================
-echo [6/6] OpenExplee start kar raha hoon...
+REM ================= Optional: Aider (--with-aider, isolated) =================
+REM Aider is NEVER installed into the app .venv. Opt-in only, into
+REM its own .venv-aider environment, so its dependencies can never
+REM break the app. Without the flag it is skipped here - it can
+REM also be installed later from the app's Connect Accounts page.
+if not defined WITH_AIDER (
+  echo [Optional] Aider SKIPPED.
+  echo   To install it (isolated, in .venv-aider), run:
+  echo     setup.bat --with-aider
+  echo   Or use the Install button on the Connect Accounts page.
+  set "SUMMARY=!SUMMARY!  Aider ... skipped (isolated .venv-aider; setup.bat --with-aider or the in-app Install button)\n"
+  goto :aider_done
+)
+echo [Optional] Installing Aider into its isolated .venv-aider environment...
+if exist ".venv-aider\Scripts\aider.exe" (
+  echo   Already installed - SKIP: Aider (.venv-aider)
+  set "SUMMARY=!SUMMARY!  Aider (.venv-aider) ... already installed, skipped\n"
+  goto :aider_done
+)
+if not exist ".venv-aider\Scripts\python.exe" (
+  !PYEXE! -m venv .venv-aider
+)
+if not exist ".venv-aider\Scripts\python.exe" (
+  echo   [WARN] The .venv-aider environment could not be created - Aider skipped (optional).
+  set "SUMMARY=!SUMMARY!  Aider (.venv-aider) ... FAILED (optional)\n"
+  goto :aider_done
+)
+".venv-aider\Scripts\python.exe" -m pip install aider-chat >nul 2>&1
+if exist ".venv-aider\Scripts\aider.exe" (
+  echo   Installed: Aider (.venv-aider)
+  set "SUMMARY=!SUMMARY!  Aider (.venv-aider) ... installed\n"
+) else (
+  echo   [WARN] Aider could not be installed (optional).
+  set "SUMMARY=!SUMMARY!  Aider (.venv-aider) ... FAILED (optional)\n"
+)
+:aider_done
+echo.
+
+REM ================= 3) Start the app =================
+echo [Step 3] Starting OpenExplee...
 start "OpenExplee Server" /min "!VPY!" run.py
 set /a TRIES=0
 :wait_loop
@@ -285,7 +373,7 @@ call :check_health
 if "!HEALTH!"=="200" goto :up
 set /a TRIES+=1
 if !TRIES! geq 30 (
-  echo [ERROR] App start nahi hua. Is folder mein ye chala kar error dekhein:
+  echo [ERROR] The app did not start. Run this command in this folder to see the error:
   echo   .venv\Scripts\python.exe run.py
   pause
   exit /b 1
@@ -295,25 +383,26 @@ goto :wait_loop
 :up
 echo.
 echo ============================================================
-echo   SUMMARY - kya hua:
+echo   SUMMARY - what happened:
 echo !SUMMARY!
 echo ============================================================
 echo.
 echo ============================================================
-echo   OpenExplee CHAL RAHA HAI
-echo   Browser mein ye link khulega:
+echo   OpenExplee IS RUNNING
+echo   This link will open in your browser:
 echo.
 echo        %APP_URL%
 echo.
-echo   Agla step: Connect Accounts mein ja kar Antigravity /
-echo   Codex / Kilo / OpenCode par Connect dabain - browser
-echo   mein login khul jayega, login karte hi account connect.
+echo   Next step: go to Connect Accounts and click Connect on
+echo   Antigravity / Codex / Kilo / OpenCode - a browser window
+echo   opens for the login, and the account connects as soon as
+echo   you finish signing in.
 echo ============================================================
 start "" "%APP_URL%"
 echo.
-echo Server apni chhoti window mein chal raha hai - usay khula
-echo rakhein jab tak OpenExplee use karna hai. Ye window band
-echo kar sakte hain.
+echo The server is running in its own small window - keep that
+echo window open while you use OpenExplee. You can close this
+echo window.
 pause
 exit /b 0
 
@@ -335,14 +424,14 @@ if !errorlevel!==0 (
   echo   Installed: %~1
   set "SUMMARY=!SUMMARY!  %~1 ... installed\n"
 ) else (
-  echo   [WARN] %~1 install nahi ho saka. Manual: npm install -g %~3
+  echo   [WARN] %~1 could not be installed. Manual: npm install -g %~3
   set "SUMMARY=!SUMMARY!  %~1 ... FAILED (manual: npm i -g %~3)\n"
 )
 goto :eof
 
 :find_python
-REM Koi bhi Python 3.12 ya UPPER - sab se upper version pehle try hoga.
-REM Jo installed hai wahi use hoga, downgrade kabhi nahi hoga.
+REM Any Python 3.12 or NEWER - the newest version is tried first.
+REM Whatever is installed is used as-is; Python is never downgraded.
 set "PYEXE="
 for %%V in (3.14 3.13 3.12) do (
   if not defined PYEXE (
@@ -372,8 +461,15 @@ set "PATH=%LocalAppData%\Programs\Python\Python312;%LocalAppData%\Programs\Pytho
 goto :eof
 
 :check_health
+REM Health polling uses curl.exe (built into Windows 10+).
+REM PowerShell is only a one-time fallback if curl.exe is missing.
 set "HEALTH=none"
-for /f %%C in ('powershell -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 '%HEALTH_URL%').StatusCode } catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }" 2^>nul') do set "HEALTH=%%C"
+where curl.exe >nul 2>&1
+if !errorlevel!==0 (
+  for /f %%C in ('curl.exe -s -o NUL -w "%%{http_code}" --max-time 2 "%HEALTH_URL%" 2^>nul') do set "HEALTH=%%C"
+) else (
+  for /f %%C in ('powershell -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 '%HEALTH_URL%').StatusCode } catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }" 2^>nul') do set "HEALTH=%%C"
+)
 if "!HEALTH!"=="200" goto :eof
-if not "!HEALTH!"=="0" if not "!HEALTH!"=="none" set "HEALTH=other"
+if not "!HEALTH!"=="000" if not "!HEALTH!"=="0" if not "!HEALTH!"=="none" set "HEALTH=other"
 goto :eof

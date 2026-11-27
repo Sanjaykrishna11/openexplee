@@ -13,6 +13,18 @@ import os
 import secrets
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+except ImportError:  # python-dotenv is a declared dependency; stay bootable
+    load_dotenv = None  # without it rather than crash at import time.
+
+if load_dotenv is not None:
+    # Load the repo-root .env (the one next to run.py, copied from
+    # .env.example by the setup scripts) BEFORE Settings reads the
+    # environment. override=False: real environment variables always win.
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env",
+                override=False)
+
 
 class Settings:
     def __init__(self) -> None:

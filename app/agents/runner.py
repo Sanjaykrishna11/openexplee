@@ -423,6 +423,16 @@ def _handle_project_research(task: dict) -> dict:
     return run_project_research(int(project_id))
 
 
+def _handle_website_index(task: dict) -> dict:
+    payload = task.get("payload") or {}
+    website_id = payload.get("website_id")
+    if not website_id:
+        raise ValueError("website_index requires payload.website_id")
+    from app.crawl.knowledge import _handle_website_index_task
+
+    return _handle_website_index_task(task)
+
+
 _HANDLERS = {
     "chat": _handle_chat,
     "segment_build": _handle_segment_build,
@@ -431,6 +441,7 @@ _HANDLERS = {
     "handle_inbox": _handle_handle_inbox,
     "prospect": _handle_prospect,
     "project_research": _handle_project_research,
+    "website_index": _handle_website_index,
 }
 
 

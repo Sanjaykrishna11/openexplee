@@ -16,7 +16,11 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .base import BaseProvider
@@ -63,7 +67,7 @@ CLI_META: dict[str, dict] = {
         "version_args": ["--version"],
     },
     "codex": {
-        "label": "Muse CLI",
+        "label": "Codex CLI",
         "free_tier": "Uses your OpenAI/ChatGPT account login",
         "install_hint": "Install Codex: npm install -g @openai/codex",
         "version_args": ["--version"],
@@ -113,7 +117,7 @@ CLI_META: dict[str, dict] = {
         "version_args": ["--version"],
     },
     "copilot": {
-        "label": "Muse CLI",
+        "label": "GitHub Copilot CLI",
         "free_tier": ("Works with the GitHub Copilot Free plan (limited monthly "
                       "requests) and paid plans; login via `copilot login` or GH_TOKEN"),
         "install_hint": "Install Copilot CLI: npm install -g @github/copilot",
@@ -237,12 +241,78 @@ LOGIN: dict[str, dict] = {
 }
 
 
+# ------------------------------------------------------- executable lookup
+# Centralised resolution + argv building (Windows shim fix).
+#
+# On Windows, npm-installed CLIs are `.cmd`/`.bat` shims. CreateProcess
+# cannot launch those directly from Python (WinError 2 / %1 is not a valid
+# Win32 application), so EVERY launch site — the --version probe, the
+# login launch and run_prompt — must go through build_argv(), which wraps
+# .cmd/.bat targets in `cmd.exe /c`. Resolution goes through shutil.which,
+# which respects PATHEXT on Windows and plain PATH lookup elsewhere.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+AIDER_VENV_DIR = REPO_ROOT / ".venv-aider"
+
+
+def aider_venv_binary() -> str | None:
+    """Aider installed in the isolated .venv-aider (never the app .venv)."""
+    if sys.platform.startswith("win"):
+        cand = AIDER_VENV_DIR / "Scripts" / "aider.exe"
+    else:
+        cand = AIDER_VENV_DIR / "bin" / "aider"
+    return str(cand) if cand.is_file() else None
+
+
+def resolve_executable(name_or_path: str) -> str | None:
+    """Resolve a command name (or explicit path) to a full path, or None.
+
+    Uses shutil.which, so on Windows PATHEXT (.EXE/.CMD/.BAT/...) is
+    honoured and a `qwen.cmd` npm shim is found exactly like `qwen.exe`.
+    """
+    if not name_or_path:
+        return None
+    if os.sep in name_or_path or (os.altsep and os.altsep in name_or_path):
+        p = Path(name_or_path)
+        if p.is_file():
+            return str(p)
+        found = shutil.which(name_or_path)
+        return found
+    return shutil.which(name_or_path)
+
+
+def build_argv(resolved: str, args: list[str] | tuple = ()) -> list[str]:
+    """Build a launchable argv for a resolved executable.
+
+    On win32, .cmd/.bat shims are wrapped as [cmd.exe, /c, resolved, *args];
+    everything else (and every platform other than win32) is launched
+    directly. This is the single place that knows about the shim rule.
+    """
+    argv = [str(a) for a in args]
+    if sys.platform.startswith("win") and resolved.lower().endswith((".cmd", ".bat")):
+        return ["cmd.exe", "/c", resolved, *argv]
+    return [resolved, *argv]
+
+
 def _binary(name: str) -> str:
+    """Candidate command NAME for a CLI (unresolved; see resolve_executable).
+
+    Aider prefers the isolated .venv-aider install over anything on PATH.
+    """
+    if name == "aider":
+        venv_bin = aider_venv_binary()
+        if venv_bin:
+            return venv_bin
     candidates = CLI_BINARIES.get(name) or [(CLI_COMMANDS.get(name) or [name])[0]]
     for cand in candidates:
-        if shutil.which(cand):
+        if resolve_executable(cand):
             return cand
     return candidates[0]
+
+
+def _resolved_binary(name: str) -> str | None:
+    """Full resolved path for a CLI's binary, or None when not installed."""
+    raw = _binary(name)
+    return resolve_executable(raw)
 
 
 def _expand(p: str) -> Path:
@@ -293,7 +363,7 @@ def login_status(name: str) -> dict:
     caller falls back to a recorded successful test prompt.
     """
     spec = LOGIN.get(name, {})
-    path = shutil.which(_binary(name))
+    path = _resolved_binary(name)
     installed = bool(path)
     connected: bool | None = None
     account = ""
@@ -325,44 +395,99 @@ def login_status(name: str) -> dict:
 
 
 def _probe_version(path: str, version_args: list[str]) -> str:
-    """Best-effort version probe; first stdout line (<=80 chars), '' on failure."""
+    """Best-effort version probe; first stdout line (<=80 chars), '' on failure.
+
+    Goes through build_argv so a Windows .cmd/.bat shim is launched via
+    cmd.exe /c instead of dying with WinError 2.
+    """
     try:
-        proc = subprocess.run([path, *version_args], capture_output=True,
-                              text=True, timeout=3)
+        proc = subprocess.run(build_argv(path, version_args),
+                              capture_output=True, text=True, timeout=1.5)
     except Exception:
         return ""
     lines = (proc.stdout or "").strip().splitlines()
     return lines[0].strip()[:80] if lines else ""
 
 
-def status() -> list[dict]:
-    """Detect installed CLIs.
+# ------------------------------------------------------------- status cache
+# status() probes up to 13 binaries; without a cache every Connect page
+# load (and every chain render) paid that cost twice. 60s TTL, thread-safe;
+# the cache key includes PATH/HOME/USERPROFILE so tests (and real PATH
+# changes) that swap the environment never see a stale snapshot.
+STATUS_CACHE_TTL = 60.0
+_status_cache: dict = {"at": 0.0, "key": None, "data": None}
+_status_lock = threading.Lock()
+
+
+def _status_cache_key() -> tuple:
+    return (os.environ.get("PATH", ""), os.environ.get("HOME", ""),
+            os.environ.get("USERPROFILE", ""), aider_venv_binary() or "")
+
+
+def clear_status_cache() -> None:
+    with _status_lock:
+        _status_cache["at"] = 0.0
+        _status_cache["key"] = None
+        _status_cache["data"] = None
+
+
+def _status_one(name: str) -> dict:
+    """The expensive, cacheable part of status: binary resolution + the
+    --version probe. Login state is NOT cached (see status())."""
+    meta = CLI_META.get(name, {})
+    path = _resolved_binary(name)
+    version = ""
+    if path:
+        version = _probe_version(
+            path, meta.get("version_args") or ["--version"])
+    return {
+        "name": name,
+        "installed": bool(path),
+        "path": path or "",
+        "label": meta.get("label", name),
+        "free_tier": meta.get("free_tier", ""),
+        "install_hint": meta.get("install_hint", ""),
+        "version": version,
+    }
+
+
+def status(force_refresh: bool = False) -> list[dict]:
+    """Detect installed CLIs (probes cached 60s, run in parallel, max 4).
 
     Returns [{name, installed, path, label, free_tier, install_hint, version}].
-    Version probing never raises.
+    Version probing never raises. force_refresh=True bypasses the cache
+    (used only by the explicit Refresh endpoint). Only the probe results
+    are cached — login state is read fresh on every call, so the Connect
+    page's polling still flips a card to Connected the moment a login
+    lands on disk, without waiting out the TTL.
     """
+    key = _status_cache_key()
+    now = time.monotonic()
+    base = None
+    if not force_refresh:
+        with _status_lock:
+            if (_status_cache["data"] is not None
+                    and _status_cache["key"] == key
+                    and now - _status_cache["at"] < STATUS_CACHE_TTL):
+                base = [dict(e) for e in _status_cache["data"]]
+    if base is None:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            base = list(pool.map(_status_one, CLI_ORDER))
+        with _status_lock:
+            _status_cache["at"] = time.monotonic()
+            _status_cache["key"] = key
+            _status_cache["data"] = base
     out = []
-    for name in CLI_ORDER:
-        meta = CLI_META.get(name, {})
-        path = shutil.which(_binary(name))
-        version = ""
-        if path:
-            version = _probe_version(
-                path, meta.get("version_args") or ["--version"])
-        login = login_status(name)
-        out.append({
-            "name": name,
-            "installed": bool(path),
-            "path": path or "",
-            "label": meta.get("label", name),
-            "free_tier": meta.get("free_tier", ""),
-            "install_hint": meta.get("install_hint", ""),
-            "version": version,
+    for entry in base:
+        login = login_status(entry["name"])
+        merged = dict(entry)
+        merged.update({
             "connected": login["connected"],
             "login_signal": login["signal"],
             "account": login["account"],
             "login_mode": login["login_mode"],
         })
+        out.append(merged)
     return out
 
 
@@ -370,6 +495,46 @@ def first_available() -> str | None:
     for entry in status():
         if entry["installed"]:
             return entry["name"]
+    return None
+
+
+_KEY_ENV_VARS = {
+    "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY",
+    "groq": "GROQ_API_KEY", "openrouter": "OPENROUTER_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY", "gemini": "GEMINI_API_KEY",
+    "google": "GEMINI_API_KEY", "mistral": "MISTRAL_API_KEY",
+    "cohere": "COHERE_API_KEY",
+}
+
+
+def _configured_tool_env(name: str) -> dict | None:
+    """Subprocess env for terminal-configured tools (goose/aider/continue).
+
+    The /configure endpoint stores BYOK keys ONLY in the encrypted
+    provider_keys store; they are injected here, at launch time, as the
+    env var the tool expects — never written to the tool's config file
+    and never logged. Returns None (inherit env) when nothing is stored.
+    """
+    try:
+        from . import registry
+
+        configs = registry._read_setting("tool_configs", {}) or {}
+        cfg = configs.get(name) if isinstance(configs, dict) else None
+        if not isinstance(cfg, dict):
+            return None
+        env = dict(os.environ)
+        if cfg.get("mode") == "ollama":
+            env.setdefault("OLLAMA_HOST", "http://localhost:11434")
+            return env
+        if cfg.get("mode") == "api_key":
+            provider = str(cfg.get("provider") or "").strip().lower()
+            var = _KEY_ENV_VARS.get(provider)
+            key = (registry._stored_keys().get(provider) or {}).get("api_key")
+            if var and key:
+                env[var] = key
+                return env
+    except Exception:
+        return None
     return None
 
 
@@ -385,13 +550,21 @@ def run_prompt(prompt: str, cli_name: str | None = None,
     template = CLI_COMMANDS.get(name)
     if template is None:
         raise RuntimeError(f"cli_bridge: unsupported CLI '{name}'")
-    argv = [part.replace("{prompt}", prompt) for part in template]
-    argv[0] = shutil.which(_binary(name)) or _binary(name)
+    parts = [part.replace("{prompt}", prompt) for part in template]
+    resolved = _resolved_binary(name)
+    if not resolved:
+        raise RuntimeError(f"cli_bridge: '{name}' is not installed on PATH")
+    # build_argv wraps Windows .cmd/.bat npm shims in cmd.exe /c — launching
+    # the shim directly is what produced WinError 2 for qwen/kiro.
+    argv = build_argv(resolved, parts[1:])
+    env = None
+    if name in ("goose", "aider", "continue"):
+        env = _configured_tool_env(name)
     with tempfile.TemporaryDirectory(prefix="openexplee-cli-") as tmpdir:
         try:
             proc = subprocess.run(
                 argv, cwd=tmpdir, capture_output=True, text=True,
-                timeout=timeout,
+                timeout=timeout, env=env,
             )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(

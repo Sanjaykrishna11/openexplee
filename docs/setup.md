@@ -8,27 +8,48 @@ background work). Python 3.12 is the only hard requirement locally.
 
 **One-click (recommended):** run the setup script at the repo root —
 Windows: double-click `setup.bat` (or `setup.ps1` in PowerShell);
-Linux/macOS: `bash setup.sh`. One run installs the **whole toolchain**:
+Linux/macOS: `bash setup.sh`.
 
-- **Python 3.12+** (winget, or the python.org silent installer with PATH),
-- **Node.js LTS** and **Git** (winget, or the official silent installers),
+**Default run = the app only, fast** (under ~2 minutes on a fresh PC):
+Python check (any 3.12+; installed via winget `--scope user` or the
+python.org silent installer if missing) → `.venv` → dependencies
+(skipped on re-runs while `requirements.txt` is unchanged) →
+`.env.example` → `.env` if missing → the app starts, the script waits
+for `http://localhost:8000` to answer and opens it in your browser. No
+Node, Git or CLI tools are installed in the default run. If the app is
+already running the script only opens the browser. The port is read
+from `$OPENEXPLEE_PORT` > `OPENEXPLEE_PORT` in `.env` > 8000. Keep the
+script's window open while you use OpenExplee; stop it there
+(Ctrl+C / any key).
+
+**Full toolchain (opt-in):** add one flag — `setup.bat --with-clis`,
+`setup.ps1 -WithClis`, `bash setup.sh --with-clis` — and the script
+also installs, as a separate best-effort phase:
+
+- **Node.js LTS** and **Git** (winget `--scope user`, or the official
+  silent installers),
 - the **subscription AI CLIs** via npm: Claude Code
   (`@anthropic-ai/claude-code`), Codex (`@openai/codex`), OpenCode
   (`opencode-ai`), Gemini CLI (`@google/gemini-cli`), Kilo Code
   (`@kilocode/cli`), Qwen Code (`@qwen-code/qwen-code`), Muse
   (`@github/copilot`) and Continue (`@continuedev/cli`); Goose via its
-  official `download_cli.ps1`; Aider via pip (`aider-chat`) into the app
-  venv; Antigravity via its official install script (binary `agy`),
-- then the app itself: `.venv`, dependencies (skipped on re-runs while
-  `requirements.txt` is unchanged), `.env.example` → `.env` if missing.
+  official `download_cli.ps1`; Antigravity via its official install
+  script (binary `agy`); Kiro CLI is a manual install
+  (https://kiro.dev) — the script prints the note.
 
-Every step is best-effort and idempotent (already-installed tools are
-skipped): one failure never blocks the rest, and the final summary lists
-each tool as Installed ✓ / Failed ✗ with a fix hint. The script then
-starts the app, waits for `http://localhost:8000` to answer and opens it
-in your browser. If the app is already running it only opens the browser.
-Keep the script's window open while you use OpenExplee; stop it there
-(Ctrl+C / any key).
+Every toolchain step is check-first and idempotent (already-installed
+tools are skipped): one failure never blocks the rest, and the final
+summary lists each tool as Installed ✓ / Failed ✗ with a fix hint. Any
+single tool can also be installed later from inside the app, on the
+**Connect Accounts** page.
+
+**Aider is isolated and opt-in.** Aider is **never** installed into the
+app `.venv` (its dependencies could break the app). It installs only
+when you ask: `setup.bat --with-aider`, `setup.ps1 -WithAider` or
+`bash setup.sh --with-aider` — into its own `.venv-aider` environment
+(`python -m venv .venv-aider` + `pip install aider-chat` there) — or
+via the **Install** button on Aider's card in Connect Accounts, which
+uses the same isolated `.venv-aider`.
 
 **Next step after setup:** open **Connect Accounts** in the app and click
 **Connect** on Antigravity / Codex / Kilo Code / OpenCode — a browser
@@ -118,7 +139,10 @@ app.example.com {
 ## 4. Every environment variable
 
 Copy `.env.example` to `.env` — the file in the repo is fully commented
-and matches this table. **All variables are optional.**
+and matches this table. **All variables are optional.** The app loads
+`.env` itself at startup (via `python-dotenv`), so values in `.env`
+take effect without exporting them in your shell; real environment
+variables still win over `.env` values.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -127,11 +151,11 @@ and matches this table. **All variables are optional.**
 | `OPENEXPLEE_HOST` | `127.0.0.1` | Bind address for `python run.py`. Docker/systemd use `0.0.0.0` inside their unit |
 | `OPENEXPLEE_PORT` | `8000` | Bind port |
 | `OPENEXPLEE_PROVIDER` | *(unset = automatic)* | Force one provider: `mock`, `cli`, `ollama`, `anthropic`, `openai`, `openrouter`, `deepseek`, `groq`, `cerebras`, `github`, `huggingface`, `nvidia`, `cloudflare`, `mistral`, `sambanova`, `cohere`, `llamacpp` |
-| `OPENAI_API_KEY` | *(unset)* | Optional: read directly from the environment by the provider registry (same effect as saving the OpenAI key in Models & Keys) |
+| `OPENAI_API_KEY` | *(unset)* | Optional: read directly from the environment by the provider registry (same effect as saving the OpenAI key in Connect Accounts) |
 | `ANTHROPIC_API_KEY` | *(unset)* | Optional: same, for Anthropic |
 | `OPENEXPLEE_SEARCH_MOCK` | *(unset)* | `1` = deterministic mock search results (tests/demos only) |
 | `SEARXNG_URL` | *(unset)* | Base URL of your self-hosted SearXNG instance — enables that keyless search lane |
-| `TAVILY_API_KEY` | *(unset)* | Tavily search lane key (or save it in Models & Keys). Soft cap 1000/month |
+| `TAVILY_API_KEY` | *(unset)* | Tavily search lane key (or save it in Connect Accounts). Soft cap 1000/month |
 | `LINKUP_API_KEY` | *(unset)* | Linkup search lane key. Soft cap 4000/month |
 | `EXA_API_KEY` | *(unset)* | Exa search lane key. Soft cap 2500/month |
 | `LANGSEARCH_API_KEY` | *(unset)* | LangSearch lane key. Soft cap 100000/month |
@@ -140,7 +164,7 @@ and matches this table. **All variables are optional.**
 | `GOSOM_API_URL` | `http://localhost:8080/api/v1/jobs` | URL of a locally running gosom (Google Maps scraper) API for the optional Maps adapter |
 
 Search-provider keys and LLM keys can equally be saved in the app under
-**Models & Keys** — they are stored Fernet-encrypted in the DB and only
+**Connect Accounts** — they are stored Fernet-encrypted in the DB and only
 ever displayed masked. Environment and UI are alternatives, not both
 required.
 
@@ -176,7 +200,7 @@ recent writes in the `-wal` sidecar file; archive the whole data dir
 ## 7. First-run checklist
 
 1. Register the first account.
-2. **Models & Keys:** connect an AI account (a logged-in local CLI, an
+2. **Connect Accounts:** connect an AI account (a logged-in local CLI, an
    Ollama install, or a free API key) — otherwise the mock provider
    answers and the UI labels it as a fallback.
 3. **Inbox → Accounts:** connect your mailbox (app password) and run

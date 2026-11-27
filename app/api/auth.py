@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, field_validator
 
 from .. import audit
-from ..db import get_conn
+from ..db import get_conn, write_tx
 from ..security import (SESSION_COOKIE, _token_from_request,
                         create_session, delete_session, get_current_user,
                         get_user_from_token, hash_password,
@@ -65,13 +65,13 @@ def _now() -> str:
 
 @router.post("/register")
 def register(payload: RegisterIn, request: Request, response: Response):
-    token = request.cookies.get(SESSION_COOKIE)
-    if not token:
-        auth = request.headers.get("authorization") or ""
-        if auth.lower().startswith("bearer "):
-            token = auth[7:].strip()
-    requester = get_user_from_token(token)
-    with get_conn() as conn:
+    requester = get_user_from_token(_token_from_request(request))
+    pw_hash = hash_password(payload.password)
+    # write_tx() = process-wide write lock + BEGIN IMMEDIATE: the
+    # first-user COUNT(*) check and the INSERT are one atomic write
+    # transaction, so two concurrent first registrations can no longer
+    # both pass the count check and both create accounts.
+    with write_tx() as conn:
         count = conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
         if count > 0 and requester is None:
             raise HTTPException(
@@ -87,8 +87,7 @@ def register(payload: RegisterIn, request: Request, response: Response):
         cur = conn.execute(
             "INSERT INTO users (email, password_hash, name, created_at) "
             "VALUES (?, ?, ?, ?)",
-            (payload.email, hash_password(payload.password),
-             payload.name.strip(), _now()),
+            (payload.email, pw_hash, payload.name.strip(), _now()),
         )
         user_id = cur.lastrowid
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -117,11 +116,7 @@ def login(payload: LoginIn, response: Response):
 
 @router.post("/logout")
 def logout(request: Request, response: Response):
-    token = request.cookies.get(SESSION_COOKIE)
-    if not token:
-        auth = request.headers.get("authorization") or ""
-        if auth.lower().startswith("bearer "):
-            token = auth[7:].strip()
+    token = _token_from_request(request)
     if token:
         delete_session(token)
     response.delete_cookie(SESSION_COOKIE)

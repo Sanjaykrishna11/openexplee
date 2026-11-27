@@ -28,6 +28,20 @@ def test_login_and_me(auth_client):
     assert resp.json()["user"]["email"] == "tester@example.com"
 
 
+def test_old_argon2_params_hash_still_verifies():
+    """Hashes minted with argon2's DEFAULT parameters (64 MiB memory) must
+    keep verifying after app.security lowered its hasher to 32 MiB for
+    low-end devices — the parameters live inside the hash string itself."""
+    from argon2 import PasswordHasher
+
+    from app.security import verify_password
+
+    legacy = PasswordHasher().hash("correct horse battery staple")
+    assert "$m=65536" in legacy  # sanity: the fixture really is old-params
+    assert verify_password("correct horse battery staple", legacy) is True
+    assert verify_password("wrong password", legacy) is False
+
+
 def test_wrong_password_401(client):
     resp = client.post(
         "/api/auth/login",

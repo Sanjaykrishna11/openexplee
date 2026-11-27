@@ -1,10 +1,15 @@
-fastapi
-uvicorn[standard]
-pydantic>=2
-httpx
-cryptography
-argon2-cffi
-apscheduler
-beautifulsoup4
-python-multipart
+# Pinned to the exact versions verified in .venv (pip freeze, 2026-11-28).
+# Exact pins stop a future install from silently downgrading fastapi /
+# pydantic / httpx / starlette out from under the app.
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn[standard]==0.54.0
+pydantic==2.14.4
+httpx==0.28.1
+cryptography==50.0.2
+argon2-cffi==25.1.0
+APScheduler==3.11.3
+beautifulsoup4==4.15.0
+python-multipart==0.0.34
+python-dotenv==1.2.4
 # ddgs  # optional: DuckDuckGo search backend for Lane 4 (pip install ddgs)

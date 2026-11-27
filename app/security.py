@@ -14,7 +14,12 @@ from fastapi import HTTPException, Request
 from .config import settings
 from .db import get_conn
 
-_ph = PasswordHasher()
+# Low-end-friendly argon2 parameters: memory_cost is lowered to 32 MiB
+# (the argon2-cffi default is 64 MiB) so hashing stays cheap on small VPS
+# instances and old laptops, with time/parallelism kept at sane OWASP-grade
+# values. The parameters are stored inside each hash string, so hashes
+# created with the old default parameters keep verifying unchanged.
+_ph = PasswordHasher(time_cost=3, memory_cost=32768, parallelism=2)
 SESSION_COOKIE = "oe_session"
 SESSION_TTL_DAYS = 30
 
@@ -110,27 +115,29 @@ def _token_from_request(request: Request) -> str | None:
 def get_user_from_token(token: str | None):
     if not token:
         return None
+    token_hash = _hash_token(token)
     with get_conn() as conn:
+        # One JOIN returns the user row AND the session expiry (previously
+        # two separate SELECTs on the sessions table).
         row = conn.execute(
-            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id "
+            "SELECT u.id, u.email, u.password_hash, u.name, u.created_at, "
+            "s.expires_at AS session_expires_at "
+            "FROM sessions s JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = ?",
-            (_hash_token(token),),
+            (token_hash,),
         ).fetchone()
         if row is None:
             return None
-        sess = conn.execute(
-            "SELECT expires_at FROM sessions WHERE token_hash = ?",
-            (_hash_token(token),),
-        ).fetchone()
-        if sess is not None and sess["expires_at"]:
+        expires_at = row["session_expires_at"]
+        if expires_at:
             try:
-                exp = datetime.fromisoformat(sess["expires_at"])
+                exp = datetime.fromisoformat(expires_at)
                 if exp.tzinfo is None:
                     exp = exp.replace(tzinfo=timezone.utc)
                 if exp < _now():
                     conn.execute(
                         "DELETE FROM sessions WHERE token_hash = ?",
-                        (_hash_token(token),),
+                        (token_hash,),
                     )
                     return None
             except ValueError:

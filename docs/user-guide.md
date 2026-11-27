@@ -29,6 +29,23 @@ Without this step the app uses a built-in "mock" brain: every screen works,
 but answers are simple demo text. The app always tells you honestly when
 the mock is active.
 
+### The Quick Start card
+
+On a new install, the top of the page shows a **Quick Start** card: a
+short checklist that walks you through the few steps that make the app
+actually useful — connect one AI account, add your mailbox, create your
+first project. Each step links straight to the right page and ticks
+itself off as you finish it. When everything is done the card goes
+away; nothing else on the page changes.
+
+### Finding your way around
+
+The left sidebar keeps the **six core pages** you use every day —
+Dashboard, Chat, Projects, Leads, Outreach and Email. Everything else
+(Agents, Tasks, Memory, Websites, Tools, Analytics, Connect Accounts,
+System Health, Deployment, Settings) lives under **Advanced** — same
+pages, just folded away so the daily view stays simple.
+
 Go to **Connect Accounts**. Every provider has its own card — with its real
 logo, what it costs, its live status, and two buttons:
 
@@ -41,9 +58,17 @@ logo, what it costs, its live status, and two buttons:
     Continue): the app starts that tool's own login on your computer —
     your browser opens and you sign in with the tool itself. The card
     waits, then flips to **Connected** by itself. Your login never leaves
-    your computer and is never shown to the app. If a tool is not
-    installed, the card says so honestly and shows the install command
-    (re-running `setup.bat` installs everything at once).
+    your computer and is never shown to the app.
+  - **Not installed yet? Use Install & Connect.** If a tool is missing,
+    its card shows **Install & Connect** instead: one click installs the
+    tool for you, then immediately starts its browser login — install
+    and sign-in in a single flow, no terminal and no re-running setup
+    scripts. (Aider installs into its own isolated `.venv-aider`
+    environment, never into the app's environment.)
+  - **Goose, Aider and Continue** are set up by configuration rather
+    than a browser login: their Connect opens a small **config dialog**
+    where you pick the model/provider details the tool should use;
+    saving the config is what connects them.
   - **API-key providers**: a secure box opens for the key. It is stored
     encrypted, only ever shown masked, and the app makes one small real
     test call — the card flips to **Connected** only if the test answers.

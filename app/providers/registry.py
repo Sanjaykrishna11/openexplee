@@ -108,6 +108,8 @@ _cache: dict = {"provider": None, "at": 0.0}
 CACHE_TTL = 30.0
 _ollama_cache: dict = {"ok": None, "at": 0.0}
 OLLAMA_CACHE_TTL = 60.0
+_llamacpp_cache: dict = {"ok": None, "at": 0.0}
+LLAMACPP_CACHE_TTL = 30.0
 
 
 def clear_cache() -> None:
@@ -115,6 +117,25 @@ def clear_cache() -> None:
     _cache["at"] = 0.0
     _ollama_cache["ok"] = None
     _ollama_cache["at"] = 0.0
+    _llamacpp_cache["ok"] = None
+    _llamacpp_cache["at"] = 0.0
+    try:
+        from .cli_bridge import clear_status_cache
+
+        clear_status_cache()
+    except Exception:
+        pass
+
+
+def cached_provider_name() -> str:
+    """The active provider's name from the resolution cache ONLY.
+
+    Never probes anything (no CLI --version runs, no HTTP). Used by the
+    health endpoint, which must stay fast; returns 'unknown' until a real
+    resolution has populated the cache.
+    """
+    provider = _cache.get("provider")
+    return provider.name if provider is not None else "unknown"
 
 
 # ------------------------------------------------------------ settings reads
@@ -276,6 +297,31 @@ def ollama_reachable() -> bool:
     return ok
 
 
+def llamacpp_reachable() -> bool:
+    """Honest local probe for a llama.cpp server, like ollama_reachable().
+
+    GET {base_url}/models with a ~1s timeout, result cached. A saved key
+    alone NEVER counts as connected for llamacpp — nothing is running
+    until the server answers.
+    """
+    now = time.time()
+    if (_llamacpp_cache["ok"] is not None
+            and now - _llamacpp_cache["at"] < LLAMACPP_CACHE_TTL):
+        return bool(_llamacpp_cache["ok"])
+    entry = _stored_keys().get("llamacpp") or {}
+    base = (entry.get("base_url") or PRESETS["llamacpp"]["base_url"]).rstrip("/")
+    ok = False
+    try:
+        with httpx.Client(timeout=1.0) as client:
+            resp = client.get(f"{base}/models")
+            ok = resp.status_code == 200
+    except Exception:
+        ok = False
+    _llamacpp_cache["ok"] = ok
+    _llamacpp_cache["at"] = now
+    return ok
+
+
 # -------------------------------------------------------------- construction
 def _build_named(name: str, keys: dict, prefs: dict | None = None):
     """Build a provider by name, or return None if it isn't usable."""
@@ -318,7 +364,10 @@ def _build_named(name: str, keys: dict, prefs: dict | None = None):
             return OpenAICompatProvider(base_url=base_url, api_key=api_key,
                                         model=model, name="ollama (local)")
         # Every other preset is a hosted API and needs a key; only the
-        # local llama.cpp server runs keyless.
+        # local llama.cpp server runs keyless — but it must actually be
+        # running (probed), never assumed from a saved key/config.
+        if name == "llamacpp" and not llamacpp_reachable():
+            return None
         if name != "llamacpp" and not api_key:
             return None
         label = name if name != "llamacpp" else "llama.cpp (local)"
@@ -462,15 +511,20 @@ def list_provider_status() -> list[dict]:
         meta = PRESET_META.get(name, {})
         needs_key = name != "llamacpp"
         configured = bool(api_key) if needs_key else True
+        available = configured
         if needs_key:
             detail = ("API key stored (encrypted)" if entry.get("api_key")
                       else "API key from environment" if api_key
                       else "No API key configured")
         else:
-            detail = f"Local llama.cpp server at {preset['base_url']} (no key needed)"
+            available = llamacpp_reachable()
+            detail = (f"llama.cpp server answering at {preset['base_url']}"
+                      if available else
+                      f"llama.cpp server not reachable at {preset['base_url']} "
+                      "(nothing is running there)")
         out.append({
             "name": name, "kind": "byok" if needs_key else "local",
-            "configured": configured, "available": configured,
+            "configured": configured, "available": available,
             "active": (active.name == name or active.name.startswith(f"{name} ")
                        or (name == "llamacpp"
                            and active.name.startswith("llama.cpp"))),
@@ -545,6 +599,11 @@ def _enrich_status(out: list[dict], keys: dict, prefs: dict,
                 entry["connected"] = False
                 entry["status"] = "not_connected"
         elif pid == "ollama":
+            entry["connected"] = bool(entry.get("available"))
+            entry["status"] = "connected" if entry["connected"] else "not_connected"
+        elif pid == "llamacpp":
+            # Local server, probed like Ollama: a saved key/config alone
+            # must never read as "key saved — not tested" or Connected.
             entry["connected"] = bool(entry.get("available"))
             entry["status"] = "connected" if entry["connected"] else "not_connected"
         else:  # API-key providers

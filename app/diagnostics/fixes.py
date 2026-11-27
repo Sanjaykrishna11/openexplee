@@ -7,18 +7,22 @@ HARD LIMITS (enforced by design — no fix here does these):
 - never touches credentials/secrets, email messages, memories content,
   leads, or provider/account configuration values.
 - clear_stale_locks deletes ONLY *.lock / *.pid files directly in data_dir.
-- rotate_logs renames to <name>.1 (content kept), never deletes outright.
+- rotate_logs renames to <name>.N (content kept), never deletes outright;
+  a locked file (Windows) falls back to copy+truncate, and if that also
+  fails it is reported as skipped/locked rather than silently "rotated".
 
 Every executed fix is audit-logged via run_fix().
 """
 from __future__ import annotations
 
+import json
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .. import audit
 from ..config import settings as global_settings
-from ..db import get_conn, init_db
+from ..db import get_conn, init_db, write_tx
 from . import checks as doctor_checks
 
 SAFE_FIXES = {
@@ -76,7 +80,7 @@ def fix_run_migrations(ctx) -> dict:
 
 
 def fix_rebuild_fts(ctx) -> dict:
-    with get_conn() as conn:
+    with write_tx() as conn:
         before = {
             "memories": conn.execute(
                 "SELECT COUNT(*) AS c FROM memories").fetchone()["c"],
@@ -120,7 +124,7 @@ def _stuck_tasks(conn, cutoff: datetime):
 def fix_stuck_tasks(ctx) -> dict:
     cutoff = _now() - timedelta(
         minutes=doctor_checks.STUCK_TASK_MINUTES)
-    with get_conn() as conn:
+    with write_tx() as conn:
         before_ids = _stuck_tasks(conn, cutoff)
         for tid in before_ids:
             conn.execute(
@@ -139,7 +143,7 @@ def fix_requeue_failed(ctx) -> dict:
     tasks are excluded so a stuck task can't loop forever)."""
     day_ago = _now() - timedelta(hours=24)
     requeued: list[int] = []
-    with get_conn() as conn:
+    with write_tx() as conn:
         rows = conn.execute(
             "SELECT id, kind, finished_at, created_at, error FROM tasks "
             "WHERE status = 'failed'").fetchall()
@@ -231,14 +235,20 @@ def fix_restore_defaults(ctx) -> dict:
         "engine": {"priority": list(DEFAULT_PRIORITY), "use_cli": False},
         "general": {"retention_days": 90},
     }
-    with get_conn() as conn:
+    # ONE serialized BEGIN IMMEDIATE transaction for the whole
+    # read-check-write: previously the existence check and each insert ran
+    # on separate connections, which raced other writers and could stall
+    # on SQLite's writer lock ("database is locked", seen on Windows).
+    with write_tx() as conn:
         existing = {r["key"] for r in conn.execute(
             "SELECT key FROM app_settings WHERE key IN ('engine', 'general')"
         ).fetchall()}
-    before_missing = [k for k in defaults if k not in existing]
-    for key in before_missing:  # ONLY missing keys are written
-        doctor_checks.put_setting(key, defaults[key])
-    with get_conn() as conn:
+        before_missing = [k for k in defaults if k not in existing]
+        for key in before_missing:  # ONLY missing keys are written
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, json.dumps(defaults[key], default=str)))
         existing_after = {r["key"] for r in conn.execute(
             "SELECT key FROM app_settings WHERE key IN ('engine', 'general')"
         ).fetchall()}
@@ -277,28 +287,64 @@ def fix_clear_stale_locks(ctx) -> dict:
             "before": {"files": names}, "after": {"files": remaining}}
 
 
+def _rotation_target(path: Path) -> Path:
+    """First free <name>.N rotation slot. Existing rotations are NEVER
+    deleted or overwritten — log content is only ever moved or copied."""
+    n = 1
+    while True:
+        target = path.with_name(f"{path.name}.{n}")
+        if not target.exists():
+            return target
+        n += 1
+
+
 def fix_rotate_logs(ctx) -> dict:
     dd = _data_dir(ctx)
     big = doctor_checks._oversized_logs(dd)
     before = [{"path": str(p.relative_to(dd)), "size": p.stat().st_size}
               for p in big]
-    rotated = []
+    rotated: list[str] = []
+    skipped: list[dict] = []
     for path in big:
+        rel = str(path.relative_to(dd))
+        target = _rotation_target(path)
         try:
-            target = path.with_name(path.name + ".1")
-            if target.exists():
-                target.unlink()  # replaces the previous rotation, per spec
             path.rename(target)
             path.write_text("", encoding="utf-8")  # fresh empty log
-            rotated.append(str(path.relative_to(dd)))
-        except OSError:
+            rotated.append(rel)
             continue
+        except OSError:
+            pass  # fall through to the locked-file path below
+        # Rename failed. On Windows an actively-written log file cannot be
+        # renamed (PermissionError, WinError 32 — the setup scripts / a
+        # running server hold it open). Fall back to copy + truncate: the
+        # content is preserved in the rotation copy first, then the live
+        # file is emptied in place. If even that fails, the file is
+        # reported as skipped/locked — never silently claimed as rotated.
+        try:
+            shutil.copyfile(path, target)
+            with open(path, "r+b") as fh:
+                fh.truncate(0)
+            rotated.append(rel)
+        except OSError as exc:
+            skipped.append({
+                "path": rel,
+                "reason": f"file is locked/inaccessible "
+                          f"({type(exc).__name__}: {exc})",
+            })
     remaining = [{"path": str(p.relative_to(dd)), "size": p.stat().st_size}
                  for p in doctor_checks._oversized_logs(dd)]
-    return {"fix": "rotate_logs", "ok": not remaining,
-            "message": f"Rotated {len(rotated)} oversized log file(s) "
-                       "(old content kept as <name>.1).",
-            "before": {"files": before}, "after": {"files": remaining}}
+    message = (f"Rotated {len(rotated)} oversized log file(s) "
+               "(old content kept as <name>.N, never deleted).")
+    if skipped:
+        message += (" Skipped " + str(len(skipped)) + " locked file(s) "
+                    "that could not be rotated: "
+                    + ", ".join(s["path"] for s in skipped) + ".")
+    return {"fix": "rotate_logs", "ok": not remaining and not skipped,
+            "message": message,
+            "before": {"files": before},
+            "after": {"files": remaining, "rotated": rotated,
+                      "skipped": skipped}}
 
 
 def fix_retest_email(ctx) -> dict:

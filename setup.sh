@@ -1,28 +1,46 @@
 #!/usr/bin/env bash
 # OpenExplee — one-click setup & start (Linux / macOS).
 #
-#   bash setup.sh
+#   bash setup.sh [--with-clis] [--with-aider]
 #
-# What it does:
+# Default (fast) flow — the app comes first:
 #   1. Finds Python 3.12+ (clear error + download link if missing).
-#   2. Installs the AI toolchain (best effort — failures never stop
-#      setup): Node.js LTS, Git, the npm CLI tools (Claude Code, Codex,
-#      OpenCode, Gemini CLI, Kilo Code, Qwen Code, Muse CLI,
-#      Continue CLI), Goose, Antigravity CLI, and Aider (into .venv).
-#      Kiro CLI is manual (https://kiro.dev); Amazon Q is skipped
-#      (replaced by Kiro). A summary table prints at the end.
-#   3. Creates .venv (once) and installs requirements.txt into it
+#   2. Creates .venv (once) and installs requirements.txt into it
 #      (skipped on later runs while requirements.txt is unchanged).
-#   4. Copies .env.example -> .env if .env is missing.
-#   5. Starts the app, waits until http://localhost:8000 answers,
+#   3. Copies .env.example -> .env if .env is missing.
+#   4. Starts the app, waits until http://localhost:8000 answers,
 #      then opens your browser there and prints the link.
-#   6. If OpenExplee is already running, it just opens the browser.
+#   5. If OpenExplee is already running, it just opens the browser.
+#
+# Optional extras (only with these flags):
+#   --with-clis   Also install the AI toolchain (best effort —
+#                 failures never stop setup): Node.js LTS, Git, the
+#                 npm CLI tools (Claude Code, Codex, OpenCode,
+#                 Gemini CLI, Kilo Code, Qwen Code, Muse
+#                 CLI, Continue CLI), Goose and Antigravity CLI.
+#                 Kiro CLI is manual (https://kiro.dev); Amazon Q is
+#                 skipped (replaced by Kiro). A summary table prints
+#                 at the end.
+#   --with-aider  Also install Aider — into an ISOLATED .venv-aider
+#                 environment, never into the app .venv. (It can
+#                 also be installed later from the app's Connect
+#                 Accounts page.)
 #
 # Re-running is fast and safe (idempotent). Press Ctrl+C to stop the server.
 set -uo pipefail
 
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
+
+WITH_CLIS=0
+WITH_AIDER=0
+for _arg in "$@"; do
+  case "$_arg" in
+    --with-clis)  WITH_CLIS=1 ;;
+    --with-aider) WITH_AIDER=1 ;;
+    *) printf 'Unknown option ignored: %s\n' "$_arg" ;;
+  esac
+done
 
 say()  { printf '%s\n' "$*"; }
 sayn() { printf '%s' "$*"; }
@@ -183,9 +201,17 @@ if [ -z "$PY" ]; then
 fi
 say "==> Using $("$PY" --version 2>&1) ($PY)"
 
-# ------------------------------------------- toolchain (best effort only)
-# Every step below is optional: a failure is recorded in the summary and
-# setup continues. Nothing in this section may abort the script.
+# ------------------------------------------- toolchain (OPT-IN: --with-clis)
+# Skipped entirely in the default fast flow — the app does not need
+# any of it to run. With --with-clis it runs here, clearly separated
+# from the app setup; every step is best effort: a failure is
+# recorded in the summary and setup continues. Nothing in this
+# section may abort the script.
+if [ "$WITH_CLIS" != "1" ]; then
+  say "==> Skipping the AI CLI toolchain (the app does not need it)."
+  say "    To install Node.js, Git and the AI CLIs too, run:  bash setup.sh --with-clis"
+  tc_skip "AI CLI toolchain — run bash setup.sh --with-clis to install it"
+else
 say "==> Toolchain: Node.js, Git and AI CLI tools (best effort)…"
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -279,6 +305,7 @@ else
   fi
 fi
 say "==> Toolchain phase done — continuing with OpenExplee setup."
+fi
 
 # Port busy with something that is not OpenExplee?
 if [ "$(http_code "http://127.0.0.1:$PORT/")" != "000" ]; then
@@ -313,16 +340,30 @@ else
   printf '%s' "$REQ_HASH" > "$STAMP"
 fi
 
-# ------------------------------------------------- aider into venv (best effort)
-say "==> Installing Aider into the app environment (best effort)…"
-if [ -x ".venv/bin/aider" ]; then
-  tc_ok "Aider (already installed)"
+# --------------------------------------- aider (OPT-IN: --with-aider)
+# Aider is NEVER installed into the app .venv. Opt-in only, into its
+# own isolated .venv-aider environment. Without --with-aider it is
+# skipped here; it can also be installed later from the app's
+# Connect Accounts page (Install button).
+if [ "$WITH_AIDER" != "1" ]; then
+  say "==> Skipping Aider (isolated install: bash setup.sh --with-aider, or the in-app Install button)."
+  tc_skip "Aider — isolated .venv-aider install: bash setup.sh --with-aider or the in-app Install button"
 else
-  "$VPY" -m pip install aider-chat >/dev/null 2>&1 || true
-  if [ -x ".venv/bin/aider" ]; then
-    tc_ok "Aider"
+  say "==> Installing Aider into its isolated .venv-aider environment (best effort)…"
+  if [ -x ".venv-aider/bin/aider" ]; then
+    tc_ok "Aider (.venv-aider, already installed)"
   else
-    tc_fail "Aider" "Re-run in a terminal: .venv/bin/python -m pip install aider-chat"
+    if [ ! -x ".venv-aider/bin/python" ]; then
+      "$PY" -m venv .venv-aider >/dev/null 2>&1 || true
+    fi
+    if [ -x ".venv-aider/bin/python" ]; then
+      ".venv-aider/bin/python" -m pip install aider-chat >/dev/null 2>&1 || true
+    fi
+    if [ -x ".venv-aider/bin/aider" ]; then
+      tc_ok "Aider (.venv-aider)"
+    else
+      tc_fail "Aider (.venv-aider)" "Re-run in a terminal: .venv-aider/bin/python -m pip install aider-chat"
+    fi
   fi
 fi
 

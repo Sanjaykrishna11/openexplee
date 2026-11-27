@@ -248,7 +248,7 @@ select.input.prov-model{min-height:38px}
 }
 @media (max-width:767px){
   .sidebar{display:none}
-  .mobile-topbar{display:flex;align-items:center;gap:10px;background:var(--sidebar-bg);color:var(--sidebar-active-text);padding:10px 14px;flex-wrap:wrap}
+  .mobile-topbar{display:flex;align-items:center;gap:10px;background:var(--sidebar-bg);color:var(--sidebar-active-text);padding:10px 14px;flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch}
   .mobile-topbar a{color:var(--sidebar-text);font-size:12.5px;font-weight:600}
   .mobile-topbar a.active{color:var(--sidebar-active-text)}
   .grid-4,.grid-3,.grid-2{grid-template-columns:1fr}
@@ -274,3 +274,24 @@ select.input.prov-model{min-height:38px}
 .theme-opt-lg{padding:14px}
 .sidebar .theme-switch{grid-template-columns:1fr 1fr;margin-bottom:12px}
 .sidebar .theme-opt{background:var(--surface-muted)}
+
+/* ---------- Lane-D additions (composed from existing theme tokens only) ---------- */
+/* Collapsible Advanced nav group toggle — a nav-item styled as a button. */
+button.nav-advanced-toggle{background:none;border:none;border-left:2px solid transparent;width:100%;text-align:left;font-family:inherit}
+button.nav-advanced-toggle:hover{background:var(--sidebar-hover);color:var(--sidebar-active-text)}
+#nav-advanced-items[hidden]{display:none}
+
+/* Inline notice — warning-tinted banner built from the pill/diag token set. */
+.inline-notice{border:1px solid var(--warning-border);background:var(--warning-bg);border-radius:var(--radius-md);padding:12px 16px;color:var(--text-body);display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+
+/* Project stepper header — pill/stepper pattern over card tokens. */
+.stepper{display:flex;gap:8px;flex-wrap:wrap}
+.step-btn{display:flex;align-items:center;gap:8px;flex:1 1 200px;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:10px 12px;color:var(--text-body);min-height:44px}
+.step-btn:hover{border-color:var(--border-strong)}
+.step-btn.active{border-color:var(--accent);background:var(--accent-soft)}
+.step-btn .step-name{font-weight:700;color:var(--text);flex:1}
+.step-panel[hidden]{display:none}
+
+/* Small inline spinner for install / indexing progress. */
+.spinner{width:14px;height:14px;flex:0 0 14px;border-radius:var(--radius-full);border:2px solid var(--border-strong);border-top-color:var(--accent);animation:oe-spin .8s linear infinite}
+@keyframes oe-spin{to{transform:rotate(360deg)}}

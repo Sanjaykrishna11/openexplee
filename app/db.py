@@ -1,16 +1,29 @@
 """SQLite access layer (stdlib sqlite3, WAL mode, no ORM).
 
 get_conn() is a context manager yielding a connection with row_factory=Row,
-foreign keys enabled and WAL journaling. init_db() creates the full contract
-schema and is idempotent.
+foreign keys enabled and a busy timeout. The WAL journal mode itself is a
+persistent property of the database file and is set ONCE in init_db() —
+re-asserting it on every connection races other connections and can surface
+as "database is locked" (notably on Windows).
+
+Writers should prefer write_tx(): it serializes writers process-wide with a
+threading lock and runs the block in a BEGIN IMMEDIATE transaction, so
+check-then-write sequences are atomic and threads queue in Python instead
+of fighting SQLite's single-writer lock until busy_timeout expires.
+init_db() creates the full contract schema and is idempotent.
 """
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from typing import Iterator
 
 from .config import settings
+
+# Process-wide writer serialization for write_tx(). RLock so a thread may
+# nest write transactions without self-deadlocking.
+_WRITE_LOCK = threading.RLock()
 
 SCHEMA_STATEMENTS: list[str] = [
     """CREATE TABLE IF NOT EXISTS users (
@@ -219,9 +232,12 @@ def _connect() -> sqlite3.Connection:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(settings.db_path), timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    # Per-connection pragmas only. journal_mode is NOT set here: WAL is
+    # persistent in the DB file and is enabled once by init_db().
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA temp_store=MEMORY")
     return conn
 
 
@@ -239,6 +255,32 @@ def get_conn() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+@contextmanager
+def write_tx() -> Iterator[sqlite3.Connection]:
+    """Serialized write transaction (BEGIN IMMEDIATE).
+
+    Takes the process-wide write lock first, so concurrent writers in this
+    process queue on the Python lock instead of one of them stalling on
+    SQLite's write lock until busy_timeout expires with "database is
+    locked". BEGIN IMMEDIATE then takes SQLite's write lock up-front, which
+    makes check-then-write sequences (e.g. the first-user COUNT(*) check in
+    registration) atomic against other processes too. Commits on success,
+    rolls back on error. Never nest a second connection's write inside a
+    plain get_conn() block — that pattern self-deadlocks the same way.
+    """
+    with _WRITE_LOCK:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
 # Columns added after the original schema shipped. Fresh DBs get them via
 # _apply_migrations too (the CREATE statements above stay as originally
 # written), so old and new databases converge on the same shape.
@@ -253,6 +295,10 @@ _MIGRATIONS: dict[str, dict[str, str]] = {
         "last_error": "TEXT",
         "last_test_ok": "INTEGER",
         "last_test_at": "TEXT",
+    },
+    "websites": {
+        "extraction_warning": "TEXT",
+        "project_id": "INTEGER REFERENCES projects(id) ON DELETE SET NULL",
     },
     "projects": {
         "services": "TEXT",
@@ -269,9 +315,16 @@ _MIGRATIONS: dict[str, dict[str, str]] = {
 
 
 def _apply_migrations(conn) -> None:
-    """Idempotently ADD COLUMN any migration column a table is missing."""
+    """Idempotently ADD COLUMN any migration column a table is missing.
+
+    Tables that don't exist yet are skipped — creating tables is the
+    schema's job (init_db); migrations only extend existing ones. (An
+    old-shaped DB without a `websites` table must not crash the run.)
+    """
     for table, columns in _MIGRATIONS.items():
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if not existing:
+            continue
         for column, ddl in columns.items():
             if column not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
@@ -280,6 +333,14 @@ def _apply_migrations(conn) -> None:
 def init_db() -> None:
     """Create all tables (idempotent) and seed default agent configs."""
     from datetime import datetime, timezone
+
+    # Enable WAL exactly once. The mode persists in the database file, so
+    # every later connection inherits it without re-asserting the pragma.
+    wal_conn = _connect()
+    try:
+        wal_conn.execute("PRAGMA journal_mode=WAL")
+    finally:
+        wal_conn.close()
 
     with get_conn() as conn:
         for stmt in SCHEMA_STATEMENTS:

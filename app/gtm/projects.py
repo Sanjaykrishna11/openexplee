@@ -112,23 +112,30 @@ def delete_project(project_id: int) -> bool:
 
 
 def create_from_website(user_id: int | None, url: str, name: str = "") -> dict:
-    """Create a website row, index it, then create a project whose profile
-    comes from the extracted business profile."""
-    from app.crawl.knowledge import create_website, index_website
+    """ASYNC (Flow-1): create the website row + the project up-front (name
+    from the caller or the domain as a placeholder), enqueue a
+    'website_index' background task, and return immediately. When the task
+    finishes it backfills the project's name/description from the
+    extracted business profile (see knowledge._handle_website_index_task).
+    Response keeps the old keys (project/website/index/profile) and adds
+    task_id + status='queued'."""
+    from app.crawl.knowledge import create_website, enqueue_website_index
     if not urlparse(url).scheme:
         url = "https://" + url
     site = create_website(user_id, url)
-    result = index_website(site["id"])
-    profile = result.get("profile") or {}
     project = create_project(
         user_id,
-        name or profile.get("company") or _domain_of(url) or url,
+        name or _domain_of(url) or url,
         website_url=url,
-        description=profile.get("description", ""),
+        description="",
     )
+    task_id = enqueue_website_index(site["id"], user_id=user_id,
+                                    project_id=project["id"])
     return {"project": project, "website": get_website(site["id"]),
-            "index": {k: v for k, v in result.items() if k != "profile"},
-            "profile": profile}
+            "task_id": task_id, "status": "queued",
+            "index": {"website_id": site["id"], "status": "queued",
+                      "task_id": task_id},
+            "profile": {}}
 
 
 def get_website(website_id: int) -> dict | None:

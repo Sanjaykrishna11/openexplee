@@ -138,6 +138,10 @@ def _normalise_profile(data: dict, project: dict, crawl_profile: dict) -> dict:
         if any(k in data for k in seg_keys):
             seg = {k: data[k] for k in seg_keys if k in data}
     profile["segment_draft"] = seg if isinstance(seg, dict) else {}
+    # Flow-3: carry the crawler's low-text / JS-rendering warning through
+    # so the stored research profile (and the UI) can surface it.
+    profile["extraction_warning"] = (
+        data.get("extraction_warning") or crawl_profile.get("extraction_warning"))
     return profile
 
 

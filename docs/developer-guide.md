@@ -7,7 +7,9 @@ run.py                  uvicorn entrypoint (host/port from app.config.settings)
 pyproject.toml          project metadata
 requirements.txt        runtime deps (fastapi, uvicorn, pydantic>=2, httpx,
                         cryptography, argon2-cffi, apscheduler, beautifulsoup4,
-                        python-multipart; ddgs optional, commented)
+                        python-multipart, python-dotenv — the app loads the
+                        repo-root .env itself at startup; ddgs optional,
+                        commented)
 requirements-dev.txt    runtime + pytest
 app/
   __init__.py           __version__
@@ -55,6 +57,33 @@ importing the app, and the app skips starting its background worker and
 scheduler under pytest, so tests are deterministic and need no network
 (local SMTP/IMAP fixture servers and a local fixture website are used
 instead).
+
+## Runtime notes
+
+- **Provider status cache (60s TTL).** Probing every CLI (binary
+  detection, version, login signal) and API provider on each page load
+  is slow, so provider status is cached in memory for **60 seconds**:
+  repeat status requests inside the TTL return the cached result
+  without re-probing. An explicit **Refresh status** in Connect
+  Accounts bypasses the cache and re-probes. Anything that changes
+  connection state (connect, key save/test) invalidates the cache, so
+  the UI never shows a stale Connected.
+- **SQLite: WAL + `synchronous=NORMAL`.** Connections run in WAL
+  journal mode (one writer, many readers — the right shape for the
+  background worker + API in one process) with
+  `PRAGMA synchronous=NORMAL`: commits are durable across app crashes
+  and only an OS crash/power loss can lose the very last commits, in
+  exchange for avoiding an fsync per transaction. That is the correct
+  trade for a local-first single-user app; it is also why backups must
+  archive the whole data dir (the `-wal` sidecar holds recent writes).
+- **Lifespan shutdown.** Startup/shutdown live in the FastAPI
+  **lifespan** handler in `app/main.py`: startup runs `init_db()`,
+  agent seeding, the task worker, the scheduler and the Doctor
+  auto-fix thread; on shutdown the lifespan exits cleanly — the
+  scheduler is stopped and the worker is signalled to finish its
+  current task and exit, so a restart never leaves a task stuck in
+  `running` from a killed process (the Doctor's stuck-task check is
+  the backstop).
 
 ## How to add…
 

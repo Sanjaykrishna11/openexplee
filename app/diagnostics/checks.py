@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..config import settings as global_settings
-from ..db import get_conn
+from ..db import get_conn, write_tx
 
 SUBDIRS = ["attachments", "cache", "logs"]
 STUCK_TASK_MINUTES = 30
@@ -78,7 +78,11 @@ def get_setting(key: str, default=None):
 
 
 def put_setting(key: str, value) -> None:
-    with get_conn() as conn:
+    # Serialized BEGIN IMMEDIATE write (see app.db.write_tx): settings
+    # writes come from many callers and must not stall on SQLite's writer
+    # lock. Callers must NOT invoke this while holding another connection's
+    # open write transaction — that self-deadlocks ("database is locked").
+    with write_tx() as conn:
         conn.execute(
             "INSERT INTO app_settings (key, value) VALUES (?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -626,10 +630,20 @@ def check_stale_locks(user_id=None, settings_obj=None) -> dict:
 
 
 def _oversized_logs(dd: Path) -> list[Path]:
+    """Oversized *.log files directly in data_dir or in data_dir/logs.
+
+    Deliberately NOT a recursive scan of the whole data dir: the
+    attachments/ and cache/ subtrees hold user content, not rotatable
+    logs, and must never be swept up by the log check/rotation fix.
+    """
     out = []
     if not dd.is_dir():
         return out
-    for path in dd.rglob("*.log"):
+    candidates = list(dd.glob("*.log"))
+    logs_dir = dd / "logs"
+    if logs_dir.is_dir():
+        candidates += list(logs_dir.glob("*.log"))
+    for path in candidates:
         try:
             if path.is_file() and path.stat().st_size > 10 * 1024 * 1024:
                 out.append(path)

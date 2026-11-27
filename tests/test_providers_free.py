@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -16,11 +18,38 @@ NEW_PRESETS = ["cerebras", "github", "huggingface", "nvidia", "cloudflare",
                "mistral", "sambanova", "cohere"]
 
 
-def _write_fake_cli(tmp_path, binary: str, body: str) -> None:
+def _write_fake_cli(tmp_path, binary: str, body: str,
+                    win_body: str | None = None) -> None:
+    """Platform-correct fake CLI.
+
+    POSIX: extensionless #!/bin/sh script (original form). Windows: an
+    extensionless script is invisible to shutil.which (PATHEXT) and
+    cannot be executed — the Unix-only assumption behind the WinError 2
+    failures for qwen/kiro. On win32 the fake is therefore a
+    `<binary>.cmd` shim (found via PATHEXT; production code launches it
+    through cmd.exe /c) running an equivalent Python script.
+    """
+    if sys.platform.startswith("win"):
+        assert win_body is not None, f"fake {binary} needs a win_body"
+        (tmp_path / f"{binary}.py").write_text(win_body)
+        (tmp_path / f"{binary}.cmd").write_text(
+            f'@echo off\r\npython "%~dp0{binary}.py" %*\r\n')
+        return
     script = tmp_path / binary
     script.write_text("#!/bin/sh\n" + body)
     script.chmod(script.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP
                  | stat.S_IXOTH)
+
+
+def _py_fake(version_line: str, rest: str) -> str:
+    """Python equivalent of the sh fakes: --version prints, else `rest`
+    is a print() argument expression evaluated with `args` in scope."""
+    return ("import sys\n"
+            "args = sys.argv[1:]\n"
+            "if args and args[0] == '--version':\n"
+            f"    print({version_line!r})\n"
+            "else:\n"
+            f"    print({rest})\n")
 
 
 @pytest.fixture()
@@ -29,19 +58,23 @@ def fake_clis(tmp_path, monkeypatch):
     _write_fake_cli(tmp_path, "qwen", """\
 if [ "$1" = "--version" ]; then echo "qwen-code 9.9.9-fake"; exit 0; fi
 echo "fake-qwen-output: $*"
-""")
+""", win_body=_py_fake("qwen-code 9.9.9-fake",
+                      "'fake-qwen-output: ' + ' '.join(args)"))
     _write_fake_cli(tmp_path, "kiro-cli", """\
 if [ "$1" = "--version" ]; then echo "kiro-cli 8.8.8-fake"; exit 0; fi
 echo '{"ok": true, "via": "kiro-fake"}'
-""")
+""", win_body=_py_fake("kiro-cli 8.8.8-fake",
+                      '\'{"ok": true, "via": "kiro-fake"}\''))
     _write_fake_cli(tmp_path, "goose", """\
 if [ "$1" = "--version" ]; then echo "goose 7.7.7-fake"; exit 0; fi
 echo "fake-goose-output: $*"
-""")
+""", win_body=_py_fake("goose 7.7.7-fake",
+                      "'fake-goose-output: ' + ' '.join(args)"))
     _write_fake_cli(tmp_path, "copilot", """\
 if [ "$1" = "--version" ]; then echo "copilot 6.6.6-fake"; exit 0; fi
 echo "fake-copilot-output: $*"
-""")
+""", win_body=_py_fake("copilot 6.6.6-fake",
+                      "'fake-copilot-output: ' + ' '.join(args)"))
     monkeypatch.setenv(
         "PATH", str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
     return tmp_path
@@ -66,8 +99,9 @@ def test_status_detects_new_clis_with_versions(fake_clis):
         assert entry["label"], name
         assert entry["free_tier"], name
         assert entry["install_hint"], name
-    # kiro's binary is kiro-cli, not "kiro"
-    assert by_name["kiro"]["path"].endswith("kiro-cli")
+    # kiro's binary is kiro-cli, not "kiro" (on Windows the resolved
+    # path carries the .cmd shim extension, so compare the file stem)
+    assert Path(by_name["kiro"]["path"]).name.startswith("kiro-cli")
     # full order: existing five first, then the new bridges
     assert [e["name"] for e in entries] == cli_bridge.CLI_ORDER
     assert cli_bridge.CLI_ORDER == [
@@ -156,3 +190,30 @@ def test_settings_known_providers():
 
     for name in NEW_PRESETS:
         assert name in KNOWN_PROVIDERS, name
+
+
+# ------------------------------------------------- Lane A audit-fix coverage
+def test_llamacpp_honest_when_nothing_running(monkeypatch):
+    """llama.cpp must probe like Ollama: no server on :8080 -> not
+    connected and not buildable, never 'key saved — not tested'."""
+    from app.providers import registry
+
+    registry.clear_cache()
+    entries = registry.list_provider_status()
+    entry = {e["name"]: e for e in entries}["llamacpp"]
+    assert entry["status"] == "not_connected"
+    assert entry["connected"] is False
+    assert entry["available"] is False
+    assert registry._build_named("llamacpp", {}) is None
+    registry.clear_cache()
+
+
+def test_cli_status_cache_returns_same_snapshot(fake_clis):
+    from app.providers import cli_bridge
+
+    first = cli_bridge.status()
+    second = cli_bridge.status()
+    assert first == second
+    qwen = {e["name"]: e for e in second}["qwen"]
+    assert qwen["installed"] is True
+    assert "9.9.9-fake" in qwen["version"]

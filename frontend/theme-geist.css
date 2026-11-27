@@ -54,8 +54,8 @@ html[data-theme="geist"] {
   --sidebar-active-icon: #0B8F7A;
   --nav-badge-bg: #0B8F7A;
   --nav-badge-text: #FFFFFF;
-  --font-body: Geist, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, Menlo, monospace;
+  --font-body: Geist, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --font-display: var(--font-body);
   --radius-sm: 8px;
   --radius-md: 12px;

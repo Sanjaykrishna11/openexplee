@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from app.db import get_conn
+from app.db import get_conn, write_tx
 
 
 def _now() -> str:
@@ -108,9 +108,13 @@ def list_tasks(
 
 
 def claim_next() -> dict | None:
-    """Atomically flip the highest-priority due queued task to running."""
+    """Atomically flip the highest-priority due queued task to running.
+
+    Runs inside db.write_tx() (process write lock + BEGIN IMMEDIATE) so
+    concurrent worker/scheduler writers queue on the lock instead of
+    stalling on SQLite's single-writer lock (audit P1-8)."""
     now = _now()
-    with get_conn() as conn:
+    with write_tx() as conn:
         row = conn.execute(
             """
             UPDATE tasks
@@ -125,7 +129,6 @@ def claim_next() -> dict | None:
             """,
             (now, now),
         ).fetchone()
-        conn.commit()
     if row is None:
         return None
     task = _task_to_dict(row)

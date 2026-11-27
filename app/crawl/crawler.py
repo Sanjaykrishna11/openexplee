@@ -22,6 +22,16 @@ import httpx
 
 USER_AGENT = "OpenExpleeBot/1.0"
 MAX_BYTES = 2 * 1024 * 1024  # skip pages larger than 2 MB
+MAX_REDIRECT_HOPS = 5
+_REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+
+
+class BlockedRedirectError(Exception):
+    """A redirect hop pointed at a URL the SSRF guard forbids."""
+
+
+class TooManyRedirectsError(Exception):
+    """The redirect chain exceeded MAX_REDIRECT_HOPS."""
 
 
 def allow_local_crawl() -> bool:
@@ -105,7 +115,7 @@ def _load_robots(client: httpx.Client, start_url: str) -> tuple[urllib.robotpars
     rp = urllib.robotparser.RobotFileParser()
     rp.set_url(robots_url)
     try:
-        resp = client.get(robots_url)
+        resp = _fetch_following_redirects(client, robots_url)
         if resp.status_code >= 400:
             return None, f"robots.txt returned HTTP {resp.status_code}; proceeding without it"
         rp.parse(resp.text.splitlines())
@@ -114,9 +124,39 @@ def _load_robots(client: httpx.Client, start_url: str) -> tuple[urllib.robotpars
         return None, f"robots.txt fetch failed ({exc}); proceeding without it"
 
 
+def _fetch_following_redirects(client: httpx.Client, url: str) -> httpx.Response:
+    """GET *url*, following redirects MANUALLY (the client is created with
+    follow_redirects=False). Every redirect target is passed through
+    check_url_allowed() BEFORE it is requested, so a 3xx can never bounce
+    the crawler to a private/loopback/link-local/metadata address that the
+    initial-URL check would have rejected. Raises BlockedRedirectError /
+    TooManyRedirectsError; other httpx errors propagate to the caller."""
+    current = url
+    for _hop in range(MAX_REDIRECT_HOPS + 1):
+        resp = client.get(current)
+        if resp.status_code not in _REDIRECT_STATUSES:
+            return resp
+        location = resp.headers.get("location")
+        if not location:
+            return resp
+        nxt = normalize_url(urljoin(current, location))
+        allowed, reason = check_url_allowed(nxt)
+        if not allowed:
+            raise BlockedRedirectError(
+                f"redirect from {current} to blocked URL {nxt}: {reason}")
+        current = nxt
+    raise TooManyRedirectsError(
+        f"more than {MAX_REDIRECT_HOPS} redirects starting at {url}")
+
+
 def crawl_site(start_url: str, max_pages: int = 25, max_depth: int = 2,
-               rate_delay: float = 0.3) -> list[dict]:
-    """Breadth-first crawl of one domain. Returns [{url, title, text}]."""
+               rate_delay: float = 0.3,
+               errors: list[dict] | None = None) -> list[dict]:
+    """Breadth-first crawl of one domain. Returns [{url, title, text}].
+
+    If *errors* (a list) is supplied, per-URL failures worth surfacing —
+    notably redirects blocked by the SSRF guard — are appended to it as
+    {"url", "error"} dicts instead of being silently skipped."""
     # Local import to avoid a hard import cycle at module load.
     from .extract import extract_page
 
@@ -132,7 +172,7 @@ def crawl_site(start_url: str, max_pages: int = 25, max_depth: int = 2,
     last_fetch_at: dict[str, float] = {}
 
     headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"}
-    with httpx.Client(headers=headers, timeout=15.0, follow_redirects=True, trust_env=False) as client:
+    with httpx.Client(headers=headers, timeout=15.0, follow_redirects=False, trust_env=False) as client:
         robots, _robots_note = _load_robots(client, start_url)
 
         while queue and len(results) < max_pages:
@@ -144,7 +184,13 @@ def crawl_site(start_url: str, max_pages: int = 25, max_depth: int = 2,
             if last_fetch_at and waited < rate_delay:
                 time.sleep(rate_delay - waited)
             try:
-                resp = client.get(url)
+                resp = _fetch_following_redirects(client, url)
+            except (BlockedRedirectError, TooManyRedirectsError) as exc:
+                # SSRF-relevant failure: record it so callers can surface it.
+                last_fetch_at[host] = time.time()
+                if errors is not None:
+                    errors.append({"url": url, "error": str(exc)})
+                continue
             except Exception:  # noqa: BLE001 - one bad page must not kill the crawl
                 last_fetch_at[host] = time.time()
                 continue

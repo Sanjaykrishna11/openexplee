@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import importlib
 import logging
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -32,10 +34,6 @@ ROUTER_MODULES = [
     "app.api.connect_api",
 ]
 
-app = FastAPI(title="OpenExplee", version="0.1.0")
-
-
-@app.on_event("startup")
 def _startup() -> None:
     init_db()
     logger.info("OpenExplee database ready")
@@ -76,20 +74,54 @@ def _startup() -> None:
     except Exception as exc:  # never let the scheduler break boot
         logger.warning("Agents scheduler failed to start: %s", exc)
     # Doctor auto-fix (Lane C): if enabled (default ON), run checks in a
-    # background thread and apply the safe fixes. Never blocks or breaks
-    # startup; skipped under pytest like the worker above.
+    # background thread and apply the safe fixes. DELAYED ~4s after boot so
+    # it never competes with startup writes or the first requests. Never
+    # blocks or breaks startup; skipped under pytest like the worker above.
     if "pytest" not in sys.modules:
         try:
-            import threading
-
             from app.diagnostics.fixes import run_startup_autofix
 
-            threading.Thread(
-                target=run_startup_autofix,
-                name="openexplee-doctor-autofix", daemon=True).start()
-            logger.info("Doctor startup auto-fix scheduled")
+            timer = threading.Timer(4.0, run_startup_autofix)
+            timer.name = "openexplee-doctor-autofix"
+            timer.daemon = True
+            timer.start()
+            logger.info("Doctor startup auto-fix scheduled (delayed 4s)")
         except Exception as exc:  # never break boot
             logger.warning("Doctor startup auto-fix skipped: %s", exc)
+
+
+def _shutdown() -> None:
+    """Stop background work gracefully: task worker, then scheduler."""
+    try:
+        from app.agents import runner as agents_runner
+
+        stop_worker = getattr(agents_runner, "stop_worker", None)
+        if callable(stop_worker):
+            stop_worker()
+            logger.info("Agents task worker stopped")
+    except Exception as exc:  # never break shutdown
+        logger.warning("Agents task worker stop failed: %s", exc)
+    try:
+        from app.agents import scheduler as agents_scheduler
+
+        shutdown = getattr(agents_scheduler, "shutdown_scheduler", None)
+        if callable(shutdown):
+            shutdown()
+            logger.info("Agents scheduler stopped")
+    except Exception as exc:  # never break shutdown
+        logger.warning("Agents scheduler stop failed: %s", exc)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _startup()
+    try:
+        yield
+    finally:
+        _shutdown()
+
+
+app = FastAPI(title="OpenExplee", version="0.1.0", lifespan=lifespan)
 
 
 for module_name in ROUTER_MODULES:

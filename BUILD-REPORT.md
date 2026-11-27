@@ -251,3 +251,174 @@ shared session fixture is never revoked.
 real Windows execution of the new setup.bat can only happen on the user's
 PC; pixel-level rendering was verified via served markup/tokens and the
 theme test-suite, not a real browser screenshot.
+
+## Update 2026-11-28: full audit fix pass (P0/P1/P2 + Flow + UX)
+
+The user's own end-to-end audit of the shipped build (run on his Windows PC:
+88 passed / 6 failed / 1 xfailed — 4× Windows fake-CLI detection/launch,
+1× diagnostics SQLite lock, 1× already-fixed-here) was worked item by item
+in five parallel lanes (providers/connect, core infra, crawler, frontend,
+setup+docs) plus a coordinator integration pass. **Full suite after the
+pass: 109 passed, 1 xfailed, 0 failed** (baseline 94 + 15 net new tests).
+
+### P0 — critical
+- **P0-1 Install & Connect.** New `POST /api/connect/providers/{id}/install`
+  runs the catalogued install (npm package / official script / manual) as a
+  pollable background task (`provider_install`, driven via the task store);
+  Aider installs into an isolated `.venv-aider` and the bridge resolves it
+  from there first. New `POST /api/connect/providers/{id}/configure` for the
+  terminal-mode CLIs (goose/aider/continue): writes the tool's real config
+  (goose `config.yaml`, `~/.aider.conf.yml`, `~/.continue/config.yaml`) from
+  an in-app modal choice — Ollama model or API key; keys go ONLY into the
+  Fernet-encrypted store and are injected as env vars at launch, never
+  written to tool configs or logs. UI: the disabled "Not installed" button
+  is gone — auto-installable CLIs get **Install & Connect** (progress on the
+  card, then Connect fires automatically), manual ones (Kiro, Amazon Q) get
+  **Download & Connect** with the official link, terminal CLIs get
+  **Configure & Connect**. Provider payloads now carry the install spec
+  (`install_mode`/`installable`/`download_url`) so the UI hardcodes nothing.
+- **P0-2 .env actually loads.** `python-dotenv` pinned in requirements.txt;
+  `app/config.py` calls `load_dotenv(repo_root/.env, override=False)` before
+  Settings — real environment variables still win (test-verified).
+- **P0-3 Aider isolation + pinned requirements.** Setup scripts no longer
+  pip-install `aider-chat` into the app `.venv` (it downgraded
+  fastapi/pydantic/httpx/starlette); Aider is opt-in (`.venv-aider` via
+  `--with-aider` or the in-app Install button). requirements.txt is now
+  exact-pinned to the verified versions (fastapi 0.165.0, pydantic 2.14.4,
+  httpx 0.28.1, starlette 1.10.0, …).
+- **P0-4 Windows launch.** Connect launch closes the log-file handle in a
+  `finally` after Popen; `.cmd`/`.bat` shims launch via `cmd.exe /c`
+  (central `cli_bridge.build_argv`, also used by the `--version` probe and
+  `run_prompt` — the qwen/kiro WinError 2 path); interactive OAuth uses
+  `CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP`, no `DETACHED_PROCESS`.
+- **P0-5 Labels.** codex → "Codex CLI", copilot → "GitHub Copilot CLI"
+  (both files; copilot previously carried the duplicated "Muse CLI").
+- **P0-6 llamacpp honesty.** Status now comes from a cached live probe of
+  `{base}/models` (like Ollama): nothing running → `not_connected`, never
+  "key saved — not tested" (verified live in the smoke test).
+
+### P1 — performance, concurrency, stability
+- **P1-7 Connect page speed.** `cli_bridge.status()` has a thread-safe 60s
+  TTL cache (probe results cached; login state always re-read fresh so
+  Connect polling can flip cards) + parallel `--version` probes
+  (ThreadPoolExecutor ×4, 1.5s timeout). `/providers` and `/chain` share one
+  cached snapshot; the frontend no longer calls `/refresh` on page visit —
+  only the Refresh button does. Measured on a fresh boot: providers cold
+  98ms, warm 12ms (was 5–15s of sequential subprocesses).
+- **P1-8 SQLite.** WAL is set once in `init_db()`; connections now set
+  `synchronous=NORMAL`, `temp_store=MEMORY`, `busy_timeout=30000`. New
+  `db.write_tx()` (process write lock + `BEGIN IMMEDIATE`) applied to
+  registration, settings writes, diagnostics fixes, and task claiming. The
+  Windows `test_restore_defaults_fix` lock failure was root-caused to a
+  self-deadlock (a write helper opening a second connection inside an open
+  write block) — `fix_restore_defaults` now runs in one `write_tx()`; the
+  test passes 5/5 in ~0.7s (was a 30s stall → OperationalError).
+- **P1-9 Register race.** First-user COUNT(*) check + INSERT run inside one
+  `write_tx()` (BEGIN IMMEDIATE) — concurrent first registrations can no
+  longer both slip through.
+- **P1-10 Scheduler status.** `/api/system/engine-status` reads the real
+  APScheduler object's `running` flag.
+- **P1-11 Graceful shutdown.** `@app.on_event` replaced by a FastAPI
+  lifespan; shutdown stops the task worker and the scheduler — verified
+  live: SIGTERM → "Agents task worker stopped", "Scheduler has been shut
+  down", "Application shutdown complete".
+- **P1-12 Fast health.** `/api/system/health` = DB `SELECT 1` + cached
+  provider name only (new `registry.cached_provider_name()`); measured
+  2–3ms warm, no subprocess or network probes.
+
+### P2 — setup, UX, low-end
+- **P2-13 Setup scripts.** Default flow is app-first (Python → venv →
+  requirements → server → browser; no toolchain), targeting the app in
+  ~2 minutes; Node/Git/all CLIs moved behind `--with-clis` / `-WithClis`.
+  setup.bat is now clear English throughout (Roman Urdu removed), reads the
+  port as env > `.env` > 8000 (previously hardcoded), and health-polls with
+  `curl.exe` (PowerShell only as a one-shot fallback when curl.exe is
+  absent). setup.ps1 gained the Python auto-install it lacked (winget
+  `--scope user`, python.org fallback with PrependPath) and `--scope user`
+  on every winget call. setup.bat remains CRLF; the standalone copy at
+  `~/workspace/your_files/setup.bat` is byte-identical.
+- **P2-14 Log rotation.** `fix_rotate_logs` no longer deletes the old `.1`
+  (first free slot is used); a locked file (Windows WinError 32) falls back
+  to copy+truncate, and if that fails the file is reported as skipped with
+  the reason and the fix reports `ok=False` — no silent success. (The app
+  itself has no file logging handler — it logs to stderr and the setup
+  scripts redirect — so the copy+truncate fallback is the applicable half
+  of the audit's RotatingFileHandler suggestion.)
+- **P2-15 Startup contention.** Startup autofix is delayed ~4s after boot
+  (daemon timer, inside the lifespan); `_oversized_logs` scans only
+  `data_dir/*.log` + `data_dir/logs/*.log` (no recursive walk of
+  attachments/cache).
+- **P2-16 Fonts + onboarding.** Google Fonts load non-blocking (preload +
+  rel-swap, `<noscript>` fallback, `display=swap`); font stacks in both
+  themes gained full system fallbacks — token values untouched. Dashboard
+  gains a dismissible **Quick Start** card ("1. Connect a free AI model →
+  2. Create your first project") shown until a real provider is connected
+  and a project exists; dismissal persisted in localStorage.
+- **P2-17 Cleanups.** Argon2 lowered to 32MiB/time 3/parallelism 2 with a
+  comment (old 64MiB hashes still verify — regression-tested);
+  `get_user_from_token()` is a single JOIN query; auth.py's duplicated
+  token extraction removed in favour of `app.security`'s helper.
+
+### Flow — website pipeline
+- **Flow-1 Websites merged + async.** `POST /api/websites`, `/{id}/reindex`
+  and `POST /api/projects/from-website` now enqueue a `website_index` task
+  and return `{website, task_id, status:"queued"}` immediately (handler
+  registered natively in the runner). The standalone Websites page is gone;
+  Project Detail Step 1 has a **Knowledge & Pages** tab (status, pages,
+  re-index with progress, crawled pages, add-&-index). Websites gained an
+  additive `project_id` column so a site added from a project stays linked
+  to that project (ownership-validated).
+- **Flow-2 SSRF redirects.** The crawler no longer follows redirects
+  blindly: `follow_redirects=False` + manual hops, `check_url_allowed()`
+  on every hop, max 5 — a redirect to 169.254.169.254 is blocked even with
+  local-crawl allowance on (regression-tested).
+- **Flow-3 SPA warning.** Indexing with <200 chars of extracted text sets
+  `extraction_warning` on the website row, the index result, the crawl
+  profile, and (via the research normaliser) the stored project research
+  profile; the Knowledge & Pages tab shows it as an inline notice.
+- **Flow-4 Stale memories.** Re-index deletes the site's old
+  `scope='website'` memories, its stale business-profile memory, and its
+  previous project_docs before writing fresh ones.
+- **Flow-5 Ownership.** Website GET/reindex 404 for another user's site;
+  project linking is owner-scoped, and an explicit `project_id` link is
+  verified against the owner's projects.
+
+### UX consolidation
+- **UX-1 Project stepper.** Project Detail is organised as a 4-step
+  stepper — Business & Website → Goal & Audience → Leads & Emails →
+  Outreach & Mailbox — with Done/To-do state computed from real data; all
+  existing sections live under the steps (nothing rebuilt, just organised).
+- **UX-2 Sidebar.** 6 core items (Dashboard, Projects, Inbox / Email,
+  Analytics, Connect AI, Settings) + a collapsible Advanced group with
+  everything else; the mobile nav `.slice(0, 8)` truncation is removed
+  (scrollable bar, all 16 items).
+- **UX-3 In-context prompts.** Generate Outreach with no real provider →
+  inline "Connect a Free AI Provider" prompt; Send with no bound mailbox →
+  the Add/Bind Email modal opens in place; mock provider active → the
+  dismissible Demo Mode banner with the exact wording from the audit.
+
+### Verification (this pass)
+- Full suite: **109 passed, 1 xfailed** (the xfail is the pre-existing
+  mock-provider tool-call test). The 6 Windows failures from the audit are
+  addressed at their code paths (PATHEXT/.cmd resolution + `cmd.exe /c`
+  launches, the write_tx self-deadlock fix); the suite's fake-CLI fixtures
+  now build platform-correct fakes (`.cmd` shims on win32) so the same
+  tests exercise the Windows path — but they have not executed on a real
+  Windows machine from here (see honest list).
+- Fresh-boot smoke (clean data dir, real uvicorn): health 200 in 2–3ms;
+  auth status register→login flip; Connect providers 98ms cold / 12ms
+  warm for 29 providers; labels, llamacpp status, install fields all
+  correct in the live payload; SIGTERM produced a clean lifespan shutdown.
+- setup.sh default flow re-verified end-to-end in a clean copy (app up,
+  health 200, no `.venv-aider` created, no aider in the app venv).
+- UI rule held: all frontend changes compose the existing Geist/Editorial
+  tokens and components; `grep -rin "purple|gradient" frontend/` = 0.
+
+### Honestly unverified (needs the user's environment)
+- Real Windows execution: setup.bat/.ps1, the `.cmd`-shim OAuth launches
+  with `CREATE_NEW_CONSOLE`, and the six formerly-failing tests on a real
+  Windows Python — code paths and fixtures are platform-correct, but only
+  the user's PC can prove them.
+- Real OAuth logins and real CLI installs (npm network installs run on the
+  user's machine; the install task flow is test-covered with fakes).
+- Pixel-level rendering of the stepper/sidebar/banner in a real browser.

@@ -27,38 +27,38 @@ const ICONS = {
   doctor: icon('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'),
   settings: icon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
 };
+/* Sidebar: 6 core items + a collapsible "Advanced" group with everything
+   else. Every existing route stays reachable; Websites is no longer a
+   standalone section (it lives in Project Detail -> Knowledge & Pages). */
+const NAV_CORE = [
+  { route: 'dashboard', label: 'Dashboard', icon: ICONS.dashboard },
+  { route: 'projects', label: 'Projects', icon: ICONS.projects },
+  { route: 'email', label: 'Inbox / Email', icon: ICONS.inbox },
+  { route: 'analytics', label: 'Analytics', icon: ICONS.analytics },
+  { route: 'models', label: 'Connect AI', icon: ICONS.models },
+  { route: 'settings', label: 'Settings', icon: ICONS.settings },
+];
+const NAV_ADVANCED = [
+  { route: 'agents', label: 'Agents', icon: ICONS.agents },
+  { route: 'memory', label: 'Memory', icon: ICONS.memory },
+  { route: 'tools', label: 'Tools', icon: ICONS.tools },
+  { route: 'tasks', label: 'Tasks', icon: ICONS.tasks },
+  { route: 'deployment', label: 'Deployment', icon: ICONS.deployment },
+  { route: 'doctor', label: 'System Health', icon: ICONS.doctor },
+  { route: 'chat', label: 'Agent Chat', icon: ICONS.chat },
+  { route: 'segments', label: 'Segments', icon: ICONS.segments },
+  { route: 'leads', label: 'Leads', icon: ICONS.leads },
+  { route: 'outreach', label: 'Outreach', icon: ICONS.outreach },
+];
 const NAV = [
-  { group: 'Work', items: [
-    { route: 'dashboard', label: 'Dashboard', icon: ICONS.dashboard },
-    { route: 'projects', label: 'Projects', icon: ICONS.projects },
-    { route: 'chat', label: 'Agent Chat', icon: ICONS.chat },
-    { route: 'email', label: 'Email', icon: ICONS.inbox },
-  ] },
-  { group: 'Grow', items: [
-    { route: 'segments', label: 'Segments', icon: ICONS.segments },
-    { route: 'leads', label: 'Leads', icon: ICONS.leads },
-    { route: 'outreach', label: 'Outreach', icon: ICONS.outreach },
-    { route: 'analytics', label: 'Analytics', icon: ICONS.analytics },
-  ] },
-  { group: 'Setup', items: [
-    { route: 'agents', label: 'Agents', icon: ICONS.agents },
-    { route: 'memory', label: 'Memory', icon: ICONS.memory },
-    { route: 'websites', label: 'Websites', icon: ICONS.websites },
-    { route: 'tools', label: 'Tools', icon: ICONS.tools },
-    { route: 'models', label: 'Connect / Models', icon: ICONS.models },
-    { route: 'tasks', label: 'Tasks', icon: ICONS.tasks },
-    { route: 'deployment', label: 'Deployment', icon: ICONS.deployment },
-    { route: 'settings', label: 'Settings', icon: ICONS.settings },
-  ] },
-  { group: 'System', items: [
-    { route: 'doctor', label: 'System Health', icon: ICONS.doctor },
-  ] },
+  { group: 'Core', items: NAV_CORE },
+  { group: 'Advanced', items: NAV_ADVANCED },
 ];
 const ROUTE_TITLES = {
   dashboard: 'Dashboard', chat: 'Agent Chat', agents: 'Agents', tasks: 'Tasks',
   projects: 'Projects', project: 'Project', segments: 'Segments', segment: 'Segment',
-  leads: 'Leads', outreach: 'Outreach', inbox: 'Email', email: 'Email', websites: 'Websites',
-  memory: 'Memory', tools: 'Tools', models: 'Connect / Models', deployment: 'Deployment',
+  leads: 'Leads', outreach: 'Outreach', inbox: 'Email', email: 'Email', websites: 'Projects',
+  memory: 'Memory', tools: 'Tools', models: 'Connect AI', deployment: 'Deployment',
   settings: 'Settings', analytics: 'Analytics', doctor: 'System Health',
 };
 const SEARCH_INDEX = [];
@@ -68,6 +68,8 @@ SEARCH_INDEX.push({ label: 'API keys', route: 'models', group: 'Setup' });
 SEARCH_INDEX.push({ label: 'Connect accounts (CLI)', route: 'models', group: 'Setup' });
 SEARCH_INDEX.push({ label: 'Email accounts', route: 'email', group: 'Work' });
 SEARCH_INDEX.push({ label: 'Inbox', route: 'email', group: 'Work' });
+SEARCH_INDEX.push({ route: 'email', label: 'Email', group: 'Core' });
+SEARCH_INDEX.push({ label: 'Knowledge & Pages (project websites)', route: 'projects', group: 'Core' });
 
 const view = function () { return document.getElementById('view'); };
 function setTitle(t) { document.getElementById('topbar-title').textContent = t; document.title = 'OpenExplee — ' + t; }
@@ -85,18 +87,33 @@ function needsProject() {
 }
 
 /* ---------- Shell wiring ---------- */
+function navAdvancedOpen(active) {
+  if (NAV_ADVANCED.some(function (i) { return i.route === active; })) return true;
+  try { return localStorage.getItem('oe_nav_advanced') === '1'; } catch (e) { return false; }
+}
 function renderNav(active) {
-  let h = '';
-  NAV.forEach(function (g) {
-    h += '<div class="nav-group-label">' + esc(g.group) + '</div>';
-    g.items.forEach(function (i) {
-      h += '<a class="nav-item' + (active === i.route ? ' active' : '') + '" href="#/' + i.route + '">' + i.icon + '<span class="lbl">' + esc(i.label) + '</span></a>';
-    });
-  });
+  const itemHtml = function (i) {
+    return '<a class="nav-item' + (active === i.route ? ' active' : '') + '" href="#/' + i.route + '">' + i.icon + '<span class="lbl">' + esc(i.label) + '</span></a>';
+  };
+  const open = navAdvancedOpen(active);
+  let h = '<div class="nav-group-label">Core</div>' + NAV_CORE.map(itemHtml).join('') +
+    '<button type="button" class="nav-item nav-advanced-toggle" id="nav-advanced-toggle" aria-expanded="' + open + '" aria-controls="nav-advanced-items">' +
+    icon('<path d="m6 9 6 6 6-6"/>') + '<span class="lbl">Advanced</span>' +
+    '<span class="nav-badge">' + NAV_ADVANCED.length + '</span></button>' +
+    '<div id="nav-advanced-items"' + (open ? '' : ' hidden') + '>' + NAV_ADVANCED.map(itemHtml).join('') + '</div>';
   document.getElementById('sidebar-nav').innerHTML = h;
+  const toggle = document.getElementById('nav-advanced-toggle');
+  if (toggle) toggle.addEventListener('click', function () {
+    const box = document.getElementById('nav-advanced-items');
+    const nowOpen = box ? box.hidden : false;
+    if (box) box.hidden = !nowOpen;
+    toggle.setAttribute('aria-expanded', String(nowOpen));
+    try { localStorage.setItem('oe_nav_advanced', nowOpen ? '1' : '0'); } catch (e) { /* private mode */ }
+  });
+  /* Mobile nav: every item, no truncation — the bar scrolls horizontally. */
   document.getElementById('mobile-nav').innerHTML =
     '<strong style="margin-right:6px">OpenExplee</strong>' +
-    NAV.reduce(function (acc, g) { return acc.concat(g.items); }, []).slice(0, 8).map(function (i) {
+    NAV_CORE.concat(NAV_ADVANCED).map(function (i) {
       return '<a href="#/' + i.route + '"' + (active === i.route ? ' class="active"' : '') + '>' + esc(i.label) + '</a>';
     }).join('');
 }
@@ -240,9 +257,62 @@ function parseHash() {
   const parts = raw.split('/').filter(Boolean);
   return { name: parts[0] || 'dashboard', param: parts[1] || null };
 }
+/* Fallback-chain snapshot, cached briefly — Lane A serves /chain from the
+   same cached snapshot as /providers, so this stays cheap. */
+let chainCache = { at: 0, data: null };
+async function getChainCached(force) {
+  if (!force && chainCache.data && (Date.now() - chainCache.at) < 60000) return chainCache.data;
+  try {
+    const d = await apiGet('/api/connect/chain');
+    chainCache = { at: Date.now(), data: d };
+    return d;
+  } catch (e) { return chainCache.data; }
+}
+function chainActiveIsMock(chain) {
+  if (!chain) return false;
+  const a = String(chain.active || '');
+  if (a) return a === 'mock' || a.slice(-5) === ':mock' || a.indexOf('mock') === 0;
+  const links = Array.isArray(chain.chain) ? chain.chain : [];
+  const act = links.find(function (l) { return l.active; });
+  return act ? (act.id === 'mock' || act.entry === 'mock') : false;
+}
+function chainHasRealProvider(chain) {
+  if (!chain) return null;
+  const links = Array.isArray(chain.chain) ? chain.chain : [];
+  if (links.length) return links.some(function (l) { return l.usable && l.id !== 'mock' && l.entry !== 'mock'; });
+  const a = String(chain.active || '');
+  return a ? !chainActiveIsMock(chain) : null;
+}
+/* UX-3c: dismissible Demo Mode banner while the active provider is mock. */
+async function maybeMockBanner() {
+  try {
+    let dismissed = false;
+    try { dismissed = sessionStorage.getItem('oe_mock_dismissed') === '1'; } catch (e) { /* ignore */ }
+    if (dismissed) return;
+    const chain = await getChainCached();
+    if (!chainActiveIsMock(chain)) return;
+    const v = view();
+    if (!v || document.getElementById('mock-banner')) return;
+    const d = document.createElement('div');
+    d.id = 'mock-banner';
+    d.className = 'inline-notice';
+    d.setAttribute('role', 'status');
+    d.innerHTML = '<div style="flex:1;min-width:220px"><strong>Demo Mode (Mock AI)</strong> — Connect a free AI provider in Connect AI for real research &amp; emails.</div>' +
+      '<a class="btn btn-primary btn-sm" href="#/models">Connect a Free AI Provider</a>' +
+      '<button class="btn btn-ghost btn-sm" id="mock-banner-dismiss" aria-label="Dismiss demo mode banner">×</button>';
+    v.insertBefore(d, v.firstChild);
+    document.getElementById('mock-banner-dismiss').addEventListener('click', function () {
+      try { sessionStorage.setItem('oe_mock_dismissed', '1'); } catch (e) { /* ignore */ }
+      d.remove();
+    });
+  } catch (e) { /* banner is best-effort only */ }
+}
+
 async function route() {
   if (!OE.user) return;
   const r = parseHash();
+  /* Flow-1: Websites is no longer a standalone section — deep links land on Projects. */
+  if (r.name === 'websites') { location.hash = '#/projects'; return; }
   const active = r.name === 'project' ? 'projects' : (r.name === 'segment' ? 'segments' : (r.name === 'inbox' ? 'email' : r.name));
   renderNav(active);
   setTitle(ROUTE_TITLES[r.name] || 'OpenExplee');
@@ -250,6 +320,7 @@ async function route() {
   view().innerHTML = skeletonRows(6);
   try { await fn(r.param); }
   catch (e) { view().innerHTML = pageHead(ROUTE_TITLES[r.name] || 'Error', '') + errorPanel(e); }
+  maybeMockBanner();
   view().focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
@@ -329,11 +400,35 @@ ROUTES.dashboard = async function () {
       }).join('') + '</tbody></table></div>'
       : emptyState('No agent activity yet', 'Tasks appear here when agents research leads, draft outreach or handle replies.', '<a class="btn btn-primary" href="#/chat">Start in Agent Chat</a>');
   }
+  /* Quick Start checklist: shown while no real (non-mock) provider is
+     connected OR no project exists. Dismissal persists in localStorage. */
+  let quickStartHtml = '';
+  try {
+    let qsDismissed = false;
+    try { qsDismissed = localStorage.getItem('oe_quickstart_dismissed') === '1'; } catch (e) { /* ignore */ }
+    if (!qsDismissed) {
+      const chain = await getChainCached();
+      const hasReal = chainHasRealProvider(chain);
+      const hasProject = OE.projects.length > 0;
+      if (hasReal === false || (hasReal === null && chainActiveIsMock(chain)) || !hasProject) {
+        const stepRow = function (done, text) {
+          return '<div class="list-row"><span class="pill ' + (done ? 'success' : 'warning') + '">' + (done ? 'Done' : 'To do') + '</span><span style="flex:1">' + text + '</span></div>';
+        };
+        quickStartHtml = '<div class="card section" id="quick-start-card"><div class="section-head"><h3>Quick Start</h3><div class="spacer"></div>' +
+          '<button class="btn btn-ghost btn-sm" id="quick-start-dismiss">Dismiss</button></div>' +
+          stepRow(hasReal === true, '1. Connect a free AI model') +
+          stepRow(hasProject, '2. Create your first project') +
+          '<div class="row-actions" style="margin-top:12px"><a class="btn btn-primary btn-sm" href="#/models">Connect a free AI model</a>' +
+          '<a class="btn btn-secondary btn-sm" href="#/projects">Create your first project</a></div></div>';
+      }
+    }
+  } catch (e) { /* checklist is best-effort only */ }
   const proj = OE.currentProject();
   const nextStep = !proj
     ? { text: 'Create your first project from your website URL — OpenExplee drafts your company profile from it.', btn: '<a class="btn btn-primary" href="#/projects">New project</a>' }
     : { text: 'Project “' + proj.name + '” is selected. Set its goal, approve segments in chat, then run a lead search.', btn: '<a class="btn btn-primary" href="#/project/' + esc(proj.id) + '">Open project</a>' };
   view().innerHTML = pageHead('Dashboard', 'What is happening, and what to do next.', '<span id="dash-health"></span>') +
+    quickStartHtml +
     '<div class="grid grid-4 section">' + cards.map(function (c) {
       return '<div class="stat-card"><div class="micro-label">' + esc(c.label) + '</div><div class="stat-value">' + fmtNum(c.value) + '</div></div>';
     }).join('') + '</div>' +
@@ -343,6 +438,12 @@ ROUTES.dashboard = async function () {
     '<div class="card"><h3 style="margin-bottom:8px">Your next step</h3><p class="muted">' + esc(nextStep.text) + '</p>' + nextStep.btn +
     '<div style="margin-top:16px"><div class="micro-label" style="margin-bottom:6px">Engine</div><div class="small">' + esc(OE.engine ? (OE.engine.provider || OE.engine.engine_name || OE.engine.status || 'reported by /api/system/engine-status') : 'Status unavailable') + '</div></div></div></div>' +
     '<div class="section"><div class="section-head"><h3>Recent tasks</h3><div class="spacer"></div><a class="btn btn-ghost btn-sm" href="#/tasks">All tasks</a></div>' + tasksHtml + '</div>';
+  const qsDismiss = document.getElementById('quick-start-dismiss');
+  if (qsDismiss) qsDismiss.addEventListener('click', function () {
+    try { localStorage.setItem('oe_quickstart_dismissed', '1'); } catch (e) { /* ignore */ }
+    const card = document.getElementById('quick-start-card');
+    if (card) card.remove();
+  });
   /* Subtle system-health indicator — hidden silently if diagnostics is unavailable. */
   apiGet('/api/diagnostics').then(function (d) {
     const el = document.getElementById('dash-health');
@@ -784,39 +885,106 @@ ROUTES.project = async function (id) {
   }
   try { goal = await apiGet('/api/projects/' + encodeURIComponent(id) + '/goal'); if (goal && goal.goal) goal = goal.goal; }
   catch (e) { goalErr = e; }
+  /* Step data — everything below is reorganised EXISTING sections; the
+     loads are the same endpoints the standalone pages already use. */
+  let segments = [];
+  try { segments = asArray(await apiGet('/api/segments' + qs({ project_id: id })), ['segments', 'items']); } catch (e) { /* step 2 degrades */ }
+  let allSites = [];
+  try { allSites = asArray(await apiGet('/api/websites'), ['websites', 'items']); } catch (e) { /* knowledge tab degrades */ }
+  const hostOf = function (u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+  const projHost = (project.domain || '').replace(/^www\./, '') || hostOf(project.website_url || '');
+  const projSites = allSites.filter(function (w) {
+    if (w.project_id !== undefined && w.project_id !== null && w.project_id !== '') return String(w.project_id) === String(id);
+    const wh = (w.domain || '').replace(/^www\./, '') || hostOf(w.url || '');
+    return !!(projHost && wh && (wh === projHost || wh.endsWith('.' + projHost) || projHost.endsWith('.' + wh)));
+  });
+  /* Crawled pages, when the website detail response carries them. */
+  for (const w of projSites) {
+    if (!Array.isArray(w.pages) && !Array.isArray(w.crawled_pages)) {
+      try {
+        const d = await apiGet('/api/websites/' + encodeURIComponent(w.id));
+        const det = (d && d.website) || d;
+        if (det && (Array.isArray(det.pages) || Array.isArray(det.crawled_pages))) { w.pages = det.pages || det.crawled_pages; }
+        if (det && det.extraction_warning !== undefined) w.extraction_warning = det.extraction_warning;
+      } catch (e) { /* pages list is best-effort */ }
+    }
+  }
+  let leadCount = 0;
+  try {
+    const an = await apiGet('/api/analytics' + qs({ project_id: id }));
+    const funnel = (an && (an.funnel || an.stages)) || {};
+    if (Array.isArray(funnel)) { const f = funnel.find(function (x) { return String(x.stage || x.name || '').toLowerCase() === 'leads'; }); leadCount = f ? Number(f.count || f.value || 0) : 0; }
+    else leadCount = Number(funnel.leads || (an && an.leads) || 0);
+  } catch (e) { /* step 3 count is best-effort */ }
+  let sequences = [];
+  try { sequences = asArray(await apiGet('/api/outreach/sequences' + projectQs()), ['sequences', 'items']); } catch (e) { /* step 4 degrades */ }
+  const boundAccounts = Array.isArray(project.email_accounts) ? project.email_accounts : [];
   const goalTypes = [
     { v: 'book_call', label: 'Book a call' }, { v: 'get_replies', label: 'Get replies' }, { v: 'get_signups', label: 'Get signups' },
   ];
-  const steps = [
-    { n: 1, name: 'Company profile', status: docs.length ? docs.length + ' doc(s) drafted from your site' : 'No profile docs yet', link: '#/websites', btn: 'Review websites' },
-    { n: 2, name: 'Goal', status: goal ? (goal.goal_type || 'set') : 'Not set yet', link: '#/project/' + id, btn: 'Edit goal below' },
-    { n: 3, name: 'Segments', status: 'Draft in Agent Chat, approve inline', link: '#/segments', btn: 'Open segments' },
-    { n: 4, name: 'Leads', status: 'Run a search from a segment', link: '#/leads', btn: 'Open leads' },
-    { n: 5, name: 'Outreach', status: 'Sequences + approval-gated outbox', link: '#/outreach', btn: 'Open outreach' },
-  ];
-  const boundAccounts = Array.isArray(project.email_accounts) ? project.email_accounts : [];
-  view().innerHTML = pageHead(project.name || 'Project', project.domain || project.website_url || '', '<button class="btn btn-secondary" id="proj-edit">Edit project</button>') +
-    '<div class="tabs" role="tablist"><button class="tab active">Overview</button><button class="tab" id="tab-goal">Goal</button></div>' +
-    '<div class="split-2fr1fr section"><div><div class="card"><h3 style="margin-bottom:8px">Your 5-step flow</h3>' +
-    steps.map(function (s) {
-      return '<div class="list-row"><span class="pill info">' + s.n + '</span><div style="flex:1"><strong>' + esc(s.name) + '</strong><div class="small muted">' + esc(s.status) + '</div></div><a class="btn btn-ghost btn-sm" href="' + s.link + '">' + esc(s.btn) + '</a></div>';
-    }).join('') + '</div>' +
-    '<div class="card" style="margin-top:16px"><h3 style="margin-bottom:8px">Profile docs</h3>' +
+  /* ---- 4-step stepper state (from data already loaded) ---- */
+  const stepDone = {
+    1: !!(projSites.length || project.website_url || project.domain || project.research_profile || docs.length),
+    2: !!(goal && segments.length),
+    3: leadCount > 0,
+    4: boundAccounts.length > 0,
+  };
+  const stepStatus = {
+    1: projSites.length ? projSites.length + ' website(s) linked to this project' + (docs.length ? ' · ' + docs.length + ' profile doc(s)' : '') : 'Add the project website under Knowledge & Pages so agents can learn the business.',
+    2: (goal ? 'Goal set (' + (goal.goal_type || 'custom') + ')' : 'Goal not set yet') + ' · ' + segments.length + ' segment(s) for this project',
+    3: leadCount > 0 ? fmtNum(leadCount) + ' lead(s) found for this project' : 'No leads yet — run a search from a segment (Step 2), then find emails here.',
+    4: boundAccounts.length ? 'Sending as ' + (boundAccounts[0].email_address || boundAccounts[0].label || 'bound account') : 'No dedicated email account bound — your default account is used.',
+  };
+  const stepNames = { 1: 'Business & Website', 2: 'Goal & Audience', 3: 'Leads & Emails', 4: 'Outreach & Mailbox' };
+  const stepperHtml = '<div class="card section" id="project-stepper"><div class="stepper" role="tablist" aria-label="Project setup steps">' +
+    [1, 2, 3, 4].map(function (n) {
+      return '<button type="button" class="step-btn' + (n === 1 ? ' active' : '') + '" data-step="' + n + '" role="tab" aria-selected="' + (n === 1) + '">' +
+        '<span class="pill info">Step ' + n + '</span><span class="step-name">' + stepNames[n] + '</span>' +
+        '<span class="pill ' + (stepDone[n] ? 'success' : '') + '">' + (stepDone[n] ? 'Done' : 'To do') + '</span></button>';
+    }).join('') + '</div><p class="small muted" id="step-status" style="margin:10px 0 0">' + esc(stepStatus[1]) + '</p></div>';
+
+  /* ---- Step 1 panel: profile + research + Knowledge & Pages ---- */
+  const siteCardHtml = function (w) {
+    const pages = Array.isArray(w.pages) ? w.pages : (Array.isArray(w.crawled_pages) ? w.crawled_pages : []);
+    return '<div class="card" style="margin-bottom:12px" data-site-card="' + esc(w.id) + '">' +
+      '<div class="section-head"><div style="min-width:0"><strong>' + esc(w.domain || w.url || 'Website') + '</strong>' +
+      '<div class="small mono muted">' + esc(w.url || '') + '</div>' + (w.error ? '<div class="small" style="color:var(--danger)">' + esc(w.error) + '</div>' : '') + '</div>' +
+      '<div class="spacer"></div>' + statusPill(w.status) +
+      '<button class="btn btn-secondary btn-sm" data-reindex2="' + esc(w.id) + '">Re-index</button></div>' +
+      '<div class="small muted">Pages: ' + fmtNum(w.pages_count !== undefined && w.pages_count !== null ? w.pages_count : pages.length) + ' · Last indexed: ' + fmtDate(w.last_indexed_at) + '</div>' +
+      (w.extraction_warning ? '<div class="inline-notice" style="margin-top:10px"><span class="pill warning">Extraction warning</span><div style="flex:1">' + esc(w.extraction_warning) + '</div></div>' : '') +
+      '<div data-site-progress="' + esc(w.id) + '"></div>' +
+      (pages.length ? '<details class="disclosure" style="margin-top:10px"><summary>Crawled pages (' + pages.length + ')</summary><div class="disc-body">' +
+        pages.map(function (pg) {
+          const pu = typeof pg === 'string' ? pg : (pg.url || pg.link || '');
+          const pt = typeof pg === 'string' ? '' : (pg.title || '');
+          return '<div class="list-row"><span style="flex:1;min-width:0">' + (pt ? esc(pt) + ' ' : '') + '<span class="mono small muted">' + esc(pu) + '</span></span></div>';
+        }).join('') + '</div></details>' : '') +
+      '</div>';
+  };
+  const knowledgeHtml = '<div class="card" style="margin-top:16px" id="knowledge-card"><div class="section-head"><h3>Knowledge &amp; Pages</h3><div class="spacer"></div>' +
+    '<span class="small muted">Websites this project learns from</span></div>' +
+    '<form id="web-add-form"><div class="row-actions" style="align-items:flex-end">' +
+    '<div class="field" style="flex:1;margin:0"><label for="web-add-url">Website URL</label><input class="input" id="web-add-url" type="url" placeholder="https://example.com" value="' + escAttr(project.website_url || '') + '">' +
+    '<div class="helper">Indexing runs in the background — progress shows on the site card.</div></div>' +
+    '<button class="btn btn-primary" type="submit">Add &amp; index</button></div><div id="web-add-result" style="margin-top:10px"></div></form>' +
+    '<div style="margin-top:14px">' +
+    (projSites.length ? projSites.map(siteCardHtml).join('') : emptyState('No websites for this project yet', 'Add the project website above — indexing drafts the profile docs your agents write from.', '')) +
+    '</div></div>';
+  const panel1 = '<div class="step-panel" id="panel-step1">' +
+    '<div class="split-2fr1fr section"><div><div class="card"><h3 style="margin-bottom:8px">Profile docs</h3>' +
     (docs.length ? docs.map(function (d) {
       return '<details class="disclosure" style="margin-bottom:8px"><summary>' + esc(d.title || 'Untitled doc') + '</summary><div class="disc-body"><div class="small">' + nl2br(d.content || '') + '</div>' + (d.source_url ? '<div class="small muted">Source: <span class="mono">' + esc(d.source_url) + '</span></div>' : '') + '</div></details>';
-    }).join('') : '<p class="muted small">No profile docs returned for this project yet. Add the site under Websites and let indexing draft them.</p>') +
-    '</div></div>' +
+    }).join('') : '<p class="muted small">No profile docs returned for this project yet. Index the site under Knowledge &amp; Pages below and let research draft them.</p>') +
+    '</div><div style="margin-top:16px">' + researchCardHtml(project) + '</div></div>' +
     '<aside class="card"><h3 style="margin-bottom:8px">Company profile</h3>' +
     '<dl class="kv"><dt>Domain</dt><dd class="mono">' + esc(project.domain || '—') + '</dd><dt>Website</dt><dd class="mono">' + esc(project.website_url || '—') + '</dd><dt>Status</dt><dd>' + statusPill(project.status || 'active') + '</dd><dt>Created</dt><dd>' + fmtDate(project.created_at) + '</dd></dl>' +
     (project.description ? '<p class="small" style="margin-top:12px">' + esc(project.description) + '</p>' : '') +
-    '<div style="margin-top:14px"><div class="micro-label" style="margin-bottom:6px">Email account</div>' +
-    (boundAccounts.length
-      ? boundAccounts.map(function (a) { return '<div class="small"><strong>' + esc(a.label || a.email_address || ('Account #' + a.id)) + '</strong>' + (a.email_address ? ' <span class="mono muted">' + esc(a.email_address) + '</span>' : '') + '</div>'; }).join('')
-      : '<p class="small muted" style="margin:0 0 8px">No dedicated email — using your default account.</p><button class="btn btn-secondary btn-sm" id="proj-bind-email">Bind an email account</button>') +
-    '</div>' +
-    '</aside></div>' +
-    researchCardHtml(project) +
-    '<div class="card" id="goal-card" style="max-width:720px"><h3 style="margin-bottom:4px">Goal</h3>' +
+    '</aside></div>' + knowledgeHtml + '</div>';
+
+  /* ---- Step 2 panel: goal editor + segment builder entry points ---- */
+  const panel2 = '<div class="step-panel" id="panel-step2" hidden>' +
+    '<div class="card section" id="goal-card" style="max-width:720px"><h3 style="margin-bottom:4px">Goal</h3>' +
     '<p class="small muted">Set the ONE conversion goal for this project. Outreach pulls its link from here.</p>' +
     (goalErr ? errorPanel(goalErr) :
       '<form id="goal-form"><div class="field"><label>Goal type *</label><div class="row-actions" id="goal-types">' +
@@ -828,10 +996,134 @@ ROUTES.project = async function (id) {
       fieldHtml('goal-text', 'Anything else?', '<textarea class="input" id="goal-text" rows="3" placeholder="Tone, offer, who to exclude — the agent reads this.">' + esc((goal && goal.goal_text) || '') + '</textarea>') +
       fieldHtml('goal-surface', 'Surface (optional)', '<input class="input" id="goal-surface" value="' + escAttr((goal && goal.surface) || '') + '" placeholder="e.g. email, linkedin">') +
       '<div id="goal-error"></div><button class="btn btn-primary" type="submit">Save goal</button></form>') +
-    '</div>';
-  document.getElementById('tab-goal').addEventListener('click', function () {
-    document.getElementById('goal-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    '</div>' +
+    '<div class="card section"><div class="section-head"><h3>Segment builder</h3><div class="spacer"></div>' +
+    '<a class="btn btn-secondary btn-sm" href="#/segments">Open Segments</a><a class="btn btn-primary btn-sm" href="#/chat">Draft a segment in Agent Chat</a></div>' +
+    (segments.length ? segments.map(function (sg) {
+      return '<div class="list-row"><div style="flex:1"><strong>' + esc(sg.name) + '</strong>' + (sg.pain ? '<div class="small muted">' + esc(String(sg.pain).slice(0, 90)) + '</div>' : '') + '</div>' + statusPill(sg.status) +
+        '<a class="btn btn-secondary btn-sm" href="#/segment/' + esc(sg.id) + '">Open &amp; Find Leads</a></div>';
+    }).join('') : '<p class="small muted">No segments for this project yet. Draft one in Agent Chat and approve it — it will appear here, ready to run a lead search.</p>') +
+    '</div></div>';
+
+  /* ---- Step 3 panel: project leads + Find Emails + CSV export ---- */
+  const panel3 = '<div class="step-panel" id="panel-step3" hidden>' +
+    '<div class="card section"><div class="section-head"><h3>Project leads</h3><div class="spacer"></div>' +
+    '<a class="btn btn-secondary btn-sm" href="/api/leads/export.csv' + qs({ project_id: id }) + '" download>Export CSV</a>' +
+    '<a class="btn btn-primary btn-sm" href="#/leads">Open Leads</a></div>' +
+    '<p class="small muted">' + fmtNum(leadCount) + ' lead(s) found so far across this project’s segments. Open Leads for scores, reasons and per-segment exports.</p>' +
+    (segments.length ? segments.map(function (sg) {
+      return '<div class="list-row"><div style="flex:1"><strong>' + esc(sg.name) + '</strong></div>' + statusPill(sg.status) + '<a class="btn btn-ghost btn-sm" href="#/leads">View leads</a><a class="btn btn-ghost btn-sm" href="#/segment/' + esc(sg.id) + '">Find Leads</a></div>';
+    }).join('') : '<p class="small muted">Leads arrive per segment — build one in Step 2 first.</p>') +
+    '</div>' +
+    '<div class="card section" style="max-width:720px"><h3 style="margin-bottom:4px">Find Emails</h3>' +
+    '<p class="small muted">Guess + verify a person’s work email from their name and a company domain.</p>' +
+    '<form id="fe-form"><div class="grid grid-3">' +
+    fieldHtml('fe-first', 'First name', '<input class="input" id="fe-first" autocomplete="off">') +
+    fieldHtml('fe-last', 'Last name', '<input class="input" id="fe-last" autocomplete="off">') +
+    fieldHtml('fe-domain', 'Domain *', '<input class="input" id="fe-domain" required placeholder="company.com" value="' + escAttr(project.domain || '') + '">') +
+    '</div><div id="fe-result" style="margin-bottom:10px"></div><button class="btn btn-primary" type="submit">Find email</button></form></div></div>';
+
+  /* ---- Step 4 panel: mailbox binding + sequences + approve/send entries ---- */
+  const panel4 = '<div class="step-panel" id="panel-step4" hidden>' +
+    '<div class="split-1fr1fr section">' +
+    '<div class="card"><h3 style="margin-bottom:8px">Mailbox</h3>' +
+    (boundAccounts.length
+      ? boundAccounts.map(function (a) { return '<div class="small"><strong>' + esc(a.label || a.email_address || ('Account #' + a.id)) + '</strong>' + (a.email_address ? ' <span class="mono muted">' + esc(a.email_address) + '</span>' : '') + '</div>'; }).join('') +
+        '<p class="small muted" style="margin-top:8px">Outreach and replies for this project send from this mailbox.</p>'
+      : '<p class="small muted" style="margin:0 0 8px">No dedicated email — using your default account.</p>') +
+    '<div class="row-actions" style="margin-top:10px"><button class="btn btn-secondary btn-sm" id="proj-bind-email">Bind an email account</button>' +
+    '<a class="btn btn-ghost btn-sm" href="#/email">Open Email</a></div>' +
+    '<div style="margin-top:16px"><div class="micro-label" style="margin-bottom:6px">Approve &amp; send</div>' +
+    '<div class="row-actions"><button class="btn btn-secondary btn-sm" id="go-outbox">Review &amp; approve outbox</button>' +
+    '<button class="btn btn-primary btn-sm" id="go-send">Send approved…</button></div>' +
+    '<p class="small muted" style="margin-top:8px">Nothing sends without your per-item approval in the Outbox.</p></div>' +
+    '</div>' +
+    '<div class="card"><div class="section-head"><h3>Sequences</h3><div class="spacer"></div><a class="btn btn-primary btn-sm" href="#/outreach">Open Outreach</a></div>' +
+    (sequences.length ? sequences.map(function (sq) {
+      return '<div class="list-row"><div style="flex:1"><strong>' + esc(sq.name) + '</strong><div class="small muted">Segment #' + esc(sq.segment_id) + '</div></div>' + statusPill(sq.status) + '</div>';
+    }).join('') : '<p class="small muted">No sequences yet — create one in Outreach; its drafts land in the Outbox for approval.</p>') +
+    '</div></div></div>';
+
+  view().innerHTML = pageHead(project.name || 'Project', project.domain || project.website_url || '', '<button class="btn btn-secondary" id="proj-edit">Edit project</button>') +
+    stepperHtml + panel1 + panel2 + panel3 + panel4;
+
+  /* ---- Stepper wiring ---- */
+  const activateStep = function (n) {
+    view().querySelectorAll('[data-step]').forEach(function (b) {
+      const on = Number(b.dataset.step) === n;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    view().querySelectorAll('.step-panel').forEach(function (pn) { pn.hidden = pn.id !== 'panel-step' + n; });
+    const st = document.getElementById('step-status');
+    if (st) st.textContent = stepStatus[n] || '';
+  };
+  view().querySelectorAll('[data-step]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      activateStep(Number(b.dataset.step));
+      const head = document.getElementById('project-stepper');
+      if (head) head.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   });
+
+  /* ---- Knowledge & Pages: async add / re-index with progress polling ---- */
+  const pollSite = async function (siteId, taskId, progressEl) {
+    const setP = function (t) { if (progressEl) progressEl.innerHTML = '<div class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><span class="spinner" aria-hidden="true"></span><span>' + esc(t) + '</span></div>'; };
+    setP(taskId ? 'Indexing queued (task #' + taskId + ')…' : 'Indexing queued…');
+    for (let i = 0; i < 60; i++) {
+      await new Promise(function (r) { setTimeout(r, 3000); });
+      if (parseHash().name !== 'project' || String(parseHash().param) !== String(id)) return;
+      let taskDone = false, taskFailed = false;
+      if (taskId) {
+        try { const tr = await apiGet('/api/tasks/' + encodeURIComponent(taskId)); const t = (tr && tr.task) || tr; const st = String((t && t.status) || ''); taskDone = ['done', 'completed', 'success', 'succeeded'].indexOf(st) >= 0; taskFailed = ['failed', 'error', 'cancelled'].indexOf(st) >= 0; } catch (e) { /* keep polling the website */ }
+      }
+      let site = null;
+      try { const wr = await apiGet('/api/websites/' + encodeURIComponent(siteId)); site = (wr && wr.website) || wr; } catch (e) { /* keep polling */ }
+      const wst = site ? String(site.status || '') : '';
+      if (taskFailed) { toast('Indexing failed — see the site card for details', 'error'); route(); return; }
+      if (taskDone || ['indexed', 'done', 'ready', 'failed', 'error'].indexOf(wst) >= 0) {
+        toast(wst === 'failed' || wst === 'error' ? 'Indexing finished with an error' : 'Website indexed', wst === 'failed' || wst === 'error' ? 'error' : 'success');
+        route();
+        return;
+      }
+      setP('Indexing… status: ' + (wst || 'queued'));
+    }
+    if (progressEl) progressEl.innerHTML = '<div class="small muted" style="margin-top:8px">Indexing is taking a while — this tab refreshes itself when it finishes; you can also re-open the project.</div>';
+  };
+  view().querySelectorAll('[data-reindex2]').forEach(function (b) {
+    b.addEventListener('click', async function () {
+      const siteId = b.dataset.reindex2;
+      const progressEl = view().querySelector('[data-site-progress="' + siteId + '"]');
+      await withBusy(b, async function () {
+        try {
+          const r = await apiPost('/api/websites/' + encodeURIComponent(siteId) + '/reindex', {});
+          toast('Re-index queued', 'success');
+          pollSite(siteId, r && r.task_id, progressEl);
+        } catch (e) { toast('Re-index failed: ' + e.message, 'error'); }
+      });
+    });
+  });
+  const webForm = document.getElementById('web-add-form');
+  if (webForm) webForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    const out = document.getElementById('web-add-result');
+    const url = document.getElementById('web-add-url').value.trim();
+    if (!url) { out.innerHTML = errorPanel(new Error('Paste a website URL first.')); return; }
+    await withBusy(btn, async function () {
+      try {
+        let r;
+        try { r = await apiPost('/api/websites', { url: url, project_id: Number(id) }); }
+        catch (e1) { if (e1.status === 422 || e1.status === 400) r = await apiPost('/api/websites', { url: url }); else throw e1; }
+        const site = (r && r.website) || null;
+        toast('Website added — indexing queued', 'success');
+        if (site && site.id !== undefined) { out.innerHTML = ''; pollSite(site.id, r && r.task_id, out); }
+        else route();
+      } catch (err) { out.innerHTML = errorPanel(err); }
+    });
+  });
+
+  /* ---- Goal form wiring (existing editor, now in Step 2) ---- */
   if (!goalErr) {
     let selectedType = goal ? goal.goal_type : 'book_call';
     view().querySelectorAll('[data-gt]').forEach(function (b) {
@@ -859,6 +1151,53 @@ ROUTES.project = async function (id) {
       });
     });
   }
+
+  /* ---- Find Emails wiring (Step 3) ---- */
+  const feForm = document.getElementById('fe-form');
+  if (feForm) feForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    const out = document.getElementById('fe-result');
+    await withBusy(btn, async function () {
+      try {
+        const r = await apiPost('/api/search/find-email', {
+          first: document.getElementById('fe-first').value.trim(),
+          last: document.getElementById('fe-last').value.trim(),
+          domain: document.getElementById('fe-domain').value.trim(),
+          verify: true,
+        });
+        const results = (r && Array.isArray(r.results)) ? r.results : (r ? [r] : []);
+        out.innerHTML = results.length
+          ? results.map(function (x) {
+              const em = x.email || x.address || '';
+              if (!em) return '';
+              return '<div class="list-row"><span class="mono" style="flex:1">' + esc(em) + '</span>' +
+                (x.confidence !== undefined && x.confidence !== null ? '<span class="pill info">' + esc(x.confidence) + (typeof x.confidence === 'number' && x.confidence <= 100 ? '' : '') + '</span>' : '') +
+                (x.status ? statusPill(x.status) : '') + '</div>';
+            }).join('') || '<p class="small muted">No email found for that name + domain.</p>'
+          : '<p class="small muted">No email found for that name + domain.</p>';
+      } catch (err) { out.innerHTML = errorPanel(err); }
+    });
+  });
+
+  /* ---- Step 4 entry points ---- */
+  const goOutbox = document.getElementById('go-outbox');
+  if (goOutbox) goOutbox.addEventListener('click', function () { outreachState.tab = 'outbox'; location.hash = '#/outreach'; });
+  const goSend = document.getElementById('go-send');
+  if (goSend) goSend.addEventListener('click', async function () {
+    /* UX-3b: no email account at all -> open the Add/Bind account modal in
+       place instead of dead-ending on the Outreach page. */
+    let accounts = null;
+    try { accounts = asArray(await apiGet('/api/email/accounts'), ['accounts', 'items']); } catch (e) { accounts = null; }
+    if (accounts && !accounts.length) {
+      toast('Connect an email account first — sending needs a mailbox', 'error');
+      accountModal(null);
+      return;
+    }
+    outreachState.tab = 'outbox';
+    location.hash = '#/outreach';
+  });
+
   const editBtn = document.getElementById('proj-edit');
   if (editBtn) editBtn.addEventListener('click', function () { projectFormModal(project); });
   const bindBtn = document.getElementById('proj-bind-email');
@@ -1140,9 +1479,21 @@ ROUTES.outreach = async function () {
           '</div><div class="small" style="white-space:pre-wrap">' + esc(o.body || '') + '</div></div>';
       }).join('');
   }
+  /* UX-3a: generating outreach with no real provider connected gets an
+     inline prompt to connect one, instead of silently producing mock
+     drafts. The heartbeat itself still runs (mock is the honest fallback). */
+  let providerNotice = '';
+  try {
+    const chain = await getChainCached();
+    if (chainHasRealProvider(chain) === false || chainActiveIsMock(chain)) {
+      providerNotice = '<div class="inline-notice" role="status"><div style="flex:1;min-width:220px"><strong>No real AI provider connected.</strong> Outreach generation is running on the built-in Mock AI — drafts will be placeholders, not real research-based emails.</div>' +
+        '<a class="btn btn-primary btn-sm" href="#/models">Connect a Free AI Provider</a></div>';
+    }
+  } catch (e) { /* notice is best-effort only */ }
   view().innerHTML = head +
     '<div class="tabs"><button class="tab' + (outreachState.tab === 'sequences' ? ' active' : '') + '" data-tab="sequences">Sequences</button>' +
     '<button class="tab' + (outreachState.tab === 'outbox' ? ' active' : '') + '" data-tab="outbox">Outbox</button></div>' +
+    providerNotice +
     '<div id="ob-error"></div>' + body;
   view().querySelectorAll('[data-tab]').forEach(function (b) { b.addEventListener('click', function () { outreachState.tab = b.dataset.tab; route(); }); });
   const newSeq = async function () {
@@ -1197,6 +1548,15 @@ ROUTES.outreach = async function () {
   });
   const sa = document.getElementById('ob-send-approved');
   if (sa) sa.addEventListener('click', async function () {
+    /* UX-3b: no email account exists at all -> open the Add/Bind Email
+       Account modal in place instead of dead-ending. */
+    let accounts = null;
+    try { accounts = asArray(await apiGet('/api/email/accounts'), ['accounts', 'items']); } catch (e) { accounts = null; }
+    if (accounts && !accounts.length) {
+      toast('Connect an email account first — sending needs a mailbox', 'error');
+      accountModal(null);
+      return;
+    }
     if (!(await confirmModal('Send approved emails?', 'Only outbox items you already approved will be sent, via your connected sending account.', 'Send approved'))) return;
     await withBusy(sa, async function () {
       try { const r = await apiPost('/api/outreach/send-approved', {}); toast('Send run complete' + (r && r.sent !== undefined ? ': ' + r.sent + ' sent' : ''), 'success'); route(); }
@@ -1756,47 +2116,10 @@ async function renderEmailSettings() {
 
 /* ---------- Websites ---------- */
 ROUTES.websites = async function () {
-  setTitle('Websites');
-  view().innerHTML = pageHead('Websites', 'Knowledge sources — sites OpenExplee reads to draft project profiles.') + skeletonRows(4);
-  let sites = [], err = null;
-  try { sites = asArray(await apiGet('/api/websites'), ['websites', 'items']); } catch (e) { err = e; }
-  view().innerHTML = pageHead('Websites', 'Knowledge sources — sites OpenExplee reads to draft project profiles.') +
-    '<form id="web-form" class="card" style="margin-bottom:16px"><div class="row-actions" style="align-items:flex-end">' +
-    '<div class="field" style="flex:1;margin:0"><label for="web-url">Website URL *</label><input class="input" id="web-url" type="url" placeholder="https://example.com" required><div class="helper">The crawler indexes public pages only and stores the text locally.</div></div>' +
-    '<button class="btn btn-primary" type="submit">Add &amp; index</button></div><div id="web-error" style="margin-top:10px"></div></form>' +
-    (err ? errorPanel(err, 'route()')
-      : sites.length
-        ? '<div class="table-wrap"><table class="data"><thead><tr><th>Website</th><th>Status</th><th>Pages</th><th>Last indexed</th><th></th></tr></thead><tbody>' +
-          sites.map(function (w) {
-            return '<tr><td><strong>' + esc(w.domain || w.url) + '</strong><div class="small mono muted">' + esc(w.url) + '</div>' + (w.error ? '<div class="small" style="color:var(--danger)">' + esc(w.error) + '</div>' : '') + '</td>' +
-              '<td>' + statusPill(w.status) + '</td><td class="num">' + fmtNum(w.pages_count) + '</td><td class="muted">' + fmtDate(w.last_indexed_at) + '</td>' +
-              '<td><div class="row-actions"><button class="btn btn-secondary btn-sm" data-reindex="' + esc(w.id) + '">Reindex</button>' +
-              '<button class="btn btn-danger btn-sm" data-delweb="' + esc(w.id) + '">Delete</button></div></td></tr>';
-          }).join('') + '</tbody></table></div>'
-        : emptyState('No websites yet', 'Add your company site (and competitors) above — indexing drafts the profile docs your agents write from.', ''));
-  document.getElementById('web-form').addEventListener('submit', async function (e) {
-    e.preventDefault();
-    const btn = e.target.querySelector('button[type="submit"]');
-    await withBusy(btn, async function () {
-      try { await apiPost('/api/websites', { url: document.getElementById('web-url').value.trim() }); toast('Website added — indexing queued', 'success'); route(); }
-      catch (err2) { document.getElementById('web-error').innerHTML = errorPanel(err2); }
-    });
-  });
-  view().querySelectorAll('[data-reindex]').forEach(function (b) {
-    b.addEventListener('click', async function () {
-      await withBusy(b, async function () {
-        try { await apiPost('/api/websites/' + b.dataset.reindex + '/reindex', {}); toast('Reindex started', 'success'); route(); }
-        catch (e) { toast('Reindex failed: ' + e.message, 'error'); }
-      });
-    });
-  });
-  view().querySelectorAll('[data-delweb]').forEach(function (b) {
-    b.addEventListener('click', async function () {
-      if (!(await confirmModal('Delete this website?', 'Its indexed pages will be removed from local knowledge.', 'Delete'))) return;
-      try { await apiDel('/api/websites/' + b.dataset.delweb); toast('Website deleted', 'success'); route(); }
-      catch (e) { toast('Delete failed: ' + e.message, 'error'); }
-    });
-  });
+  /* Flow-1: Websites moved into Project Detail -> Step 1 -> Knowledge &
+     Pages. This stub only guards stale in-app links; hash deep links are
+     redirected in route(). */
+  location.hash = '#/projects';
 };
 
 /* ---------- Memory + Contacts ---------- */
@@ -1943,7 +2266,7 @@ ROUTES.tools = async function () {
 };
 
 /* ---------- Connect / Models: provider cards, connect flows, fallback chain ---------- */
-const connectState = { filter: 'all', providers: [], chain: [], active: '', pollTimer: null, pollId: null };
+const connectState = { filter: 'all', providers: [], chain: [], active: '', pollTimer: null, pollId: null, forceRefresh: false };
 const logoCache = {};
 
 function hydrateLogos(scope) {
@@ -1989,6 +2312,227 @@ function provDetail(p) {
   return bits.filter(Boolean).join(' · ');
 }
 
+/* ---------- Install & configure flows (P0-1) ----------
+   Auto-installable CLIs install in-app (POST .../install -> task poll ->
+   auto Connect). Manual-install providers (e.g. Kiro) get a download modal
+   with the official link. Terminal-mode CLIs (goose/aider/continue) have no
+   browser login: Connect opens a config modal (local Ollama model or an API
+   key) that posts to .../configure, then connects. No terminal instructions
+   appear anywhere in these flows. Backend fields (install_mode /
+   installable / manual_install / download_url) win when Lane A sends them;
+   the id lists below are the fallback classification. */
+const TERMINAL_CLI_IDS = ['goose', 'aider', 'continue'];
+const MANUAL_CLI_IDS = ['kiro', 'amazonq'];
+function provInstallMode(p) {
+  if (p.install_mode === 'auto' || p.install_mode === 'manual' || p.install_mode === 'terminal') return p.install_mode;
+  if (p.auto_install === true || p.installable === true) return 'auto';
+  if (p.manual_install === true) return 'manual';
+  if (TERMINAL_CLI_IDS.indexOf(p.id) >= 0) return 'terminal';
+  if (MANUAL_CLI_IDS.indexOf(p.id) >= 0) return 'manual';
+  if (p.connect_kind === 'local_test') return 'manual';
+  if (p.kind === 'cli') return 'auto';
+  return 'manual';
+}
+function officialLinkFor(p) {
+  if (p.download_url) return { label: 'Download ' + (p.label || p.id), url: p.download_url };
+  if (p.install_url) return { label: 'Download ' + (p.label || p.id), url: p.install_url };
+  const links = (p.instructions && p.instructions.links) || [];
+  return links.length ? links[0] : null;
+}
+function flowSteps(p) {
+  const steps = (p.instructions && p.instructions.steps) || [];
+  return steps.filter(function (st) { return !/terminal|command line|run `|ollama pull|npm install|pip install/i.test(String(st)); });
+}
+function cardResultEl(providerId) {
+  return document.querySelector('[data-prov-result="' + providerId + '"]');
+}
+
+async function pollInstallTask(p, taskId, resultEl) {
+  const setStatus = function (t) {
+    const el = resultEl ? resultEl.querySelector('[data-install-status]') : null;
+    if (el) el.textContent = t;
+  };
+  for (let i = 0; i < 150; i++) {
+    await new Promise(function (r) { setTimeout(r, 2000); });
+    if (!resultEl || !document.body.contains(resultEl)) return; /* navigated away */
+    let task = null;
+    try { const r = await apiGet('/api/tasks/' + encodeURIComponent(taskId)); task = (r && r.task) || r; } catch (e) { continue; }
+    if (!task) continue;
+    const st = String(task.status || '');
+    const logs = Array.isArray(task.logs) ? task.logs : [];
+    const lastLog = logs.length ? (logs[logs.length - 1].message || '') : '';
+    const prog = (task.progress !== undefined && task.progress !== null && task.progress !== '') ? ' — ' + String(task.progress) + '%' : '';
+    setStatus('Installing ' + (p.label || p.id) + '… status: ' + st + prog + (lastLog ? ' · ' + lastLog : ''));
+    if (['done', 'completed', 'success', 'succeeded'].indexOf(st) >= 0) {
+      setStatus('Install finished — connecting…');
+      await proceedAfterInstall(p, resultEl);
+      return;
+    }
+    if (['failed', 'error', 'cancelled'].indexOf(st) >= 0) {
+      resultEl.innerHTML = errorPanel(new Error('Install failed' + (task.error ? ': ' + task.error : '') + '. See Tasks for the install log, then try again.'));
+      return;
+    }
+  }
+  setStatus('Install is taking a while — check Tasks for progress, then press Refresh status.');
+}
+async function proceedAfterInstall(p, resultEl) {
+  let fresh = p;
+  try {
+    const r = await apiGet('/api/connect/providers/' + encodeURIComponent(p.id) + '/status');
+    if (r && r.provider) fresh = Object.assign({}, p, r.provider);
+  } catch (e) { /* fall through with the stale card data */ }
+  const idx = connectState.providers.findIndex(function (x) { return x.id === p.id; });
+  if (idx >= 0) connectState.providers[idx] = fresh;
+  if (fresh.status === 'not_installed') {
+    if (resultEl) resultEl.innerHTML = errorPanel(new Error((p.label || p.id) + ' installed, but it was not detected yet — press Refresh status at the top, then Connect.'));
+    return;
+  }
+  toast((p.label || p.id) + ' installed — connecting now', 'success');
+  if (TERMINAL_CLI_IDS.indexOf(p.id) >= 0) { openConfigModal(fresh, resultEl); return; }
+  await launchConnect(fresh, resultEl);
+}
+async function installAndConnect(p, resultEl) {
+  if (!resultEl) return;
+  resultEl.innerHTML = '<div class="small" style="display:flex;gap:8px;align-items:center"><span class="spinner" aria-hidden="true"></span><span data-install-status>Installing ' + esc(p.label || p.id) + '…</span></div>';
+  try {
+    const r = await apiPost('/api/connect/providers/' + encodeURIComponent(p.id) + '/install', {});
+    const taskId = r ? (r.task_id !== undefined && r.task_id !== null ? r.task_id : (r.task ? r.task.id : null)) : null;
+    if (taskId === null || taskId === undefined) { await proceedAfterInstall(p, resultEl); return; }
+    pollInstallTask(p, taskId, resultEl);
+  } catch (e) { resultEl.innerHTML = errorPanel(e); }
+}
+
+function openManualInstallModal(p) {
+  const link = officialLinkFor(p);
+  const steps = flowSteps(p);
+  const m = openModal(
+    '<div class="modal-head"><h3>Download &amp; connect ' + esc(p.label || p.id) + '</h3><div class="spacer"></div><button class="btn btn-ghost btn-sm" data-close>Close</button></div>' +
+    '<p class="small muted">' + esc(p.label || p.id) + ' is installed from its official site (it is not distributed through the in-app installer). Download it, run the installer, then come back here and connect — no other steps are needed.</p>' +
+    (link ? '<div style="margin-bottom:12px"><a class="btn btn-primary" href="' + escAttr(link.url) + '" target="_blank" rel="noopener">' + esc(link.label || 'Official download') + '</a> <span class="faint mono small">' + esc(link.url) + '</span></div>' : '') +
+    (steps.length ? '<h3 style="margin-bottom:6px">Then</h3><ol class="small" style="margin:0 0 12px;padding-left:20px;line-height:1.7">' + steps.map(function (st) { return '<li>' + esc(st) + '</li>'; }).join('') + '</ol>' : '') +
+    '<div id="manual-result"></div>' +
+    '<div class="row-actions" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn btn-secondary" data-close>Cancel</button>' +
+    '<button type="button" class="btn btn-primary" id="manual-connect">I’ve installed it — Connect</button></div>'
+  );
+  m.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeModal); });
+  m.querySelector('#manual-connect').addEventListener('click', async function () {
+    const btn = this;
+    const out = document.getElementById('manual-result');
+    await withBusy(btn, async function () {
+      let fresh = null;
+      try {
+        const data = await apiGet('/api/connect/providers');
+        fresh = ((data && data.providers) || []).find(function (x) { return x.id === p.id; }) || null;
+      } catch (e) { /* handled below as not-detected */ }
+      if (!fresh || fresh.status === 'not_installed') {
+        out.innerHTML = '<div class="inline-notice"><div style="flex:1">Not detected yet — make sure the install finished, then press “I’ve installed it — Connect” again.</div></div>';
+        return;
+      }
+      const idx = connectState.providers.findIndex(function (x) { return x.id === p.id; });
+      if (idx >= 0) connectState.providers[idx] = fresh;
+      closeModal();
+      toast((p.label || p.id) + ' detected — connecting now', 'success');
+      await route();
+      const el = cardResultEl(p.id);
+      if (TERMINAL_CLI_IDS.indexOf(p.id) >= 0) openConfigModal(fresh, el);
+      else await launchConnect(fresh, el);
+    });
+  });
+}
+
+async function ollamaModelIds() {
+  let models = [];
+  const add = function (list) {
+    (list || []).forEach(function (mm) {
+      const id = typeof mm === 'object' ? (mm.id || mm.name || '') : String(mm);
+      if (id && models.indexOf(id) < 0) models.push(id);
+    });
+  };
+  const ol = connectState.providers.find(function (x) { return x.id === 'ollama'; });
+  if (ol) { add(ol.free_models); if (Array.isArray(ol.models)) add(ol.models); }
+  if (!models.length) {
+    try {
+      const r = await apiGet('/api/connect/providers/ollama');
+      const prov = r && r.provider;
+      if (prov) { add(prov.free_models); if (Array.isArray(prov.models)) add(prov.models); if (prov.active_model) add([prov.active_model]); }
+    } catch (e) { /* defaults below */ }
+  }
+  if (!models.length) models = ['llama3.1'];
+  return models;
+}
+function openConfigModal(p, resultEl) {
+  const apiProviders = connectState.providers.filter(function (x) { return x.connect_kind === 'api_key'; });
+  const m = openModal(
+    '<div class="modal-head"><h3>Configure ' + esc(p.label || p.id) + '</h3><div class="spacer"></div><button class="btn btn-ghost btn-sm" data-close>Close</button></div>' +
+    '<p class="small muted">' + esc(p.label || p.id) + ' has no browser sign-in — it connects through a model you choose here. Pick a free local Ollama model, or a provider API key. Nothing else is needed.</p>' +
+    '<div class="segmented" role="group" aria-label="Configuration mode" style="margin-bottom:14px">' +
+    '<button type="button" data-cfg-mode="ollama" class="active">Local Ollama model</button>' +
+    '<button type="button" data-cfg-mode="api_key">API key</button></div>' +
+    '<div id="cfg-ollama">' +
+    fieldHtml('cfg-model', 'Ollama model', '<select class="input" id="cfg-model"><option value="">Loading models…</option></select>', 'Models already on this machine (from the Ollama provider) come first. Local models are free and private.') +
+    fieldHtml('cfg-model-custom', 'Or type a model name', '<input class="input" id="cfg-model-custom" placeholder="e.g. llama3.1">', 'If filled in, this name is used instead of the dropdown.') +
+    '</div>' +
+    '<div id="cfg-apikey" hidden>' +
+    fieldHtml('cfg-apiprovider', 'Provider', '<select class="input" id="cfg-apiprovider">' + (apiProviders.length ? apiProviders.map(function (x) { return '<option value="' + escAttr(x.id) + '">' + esc(x.label || x.id) + '</option>'; }).join('') : '<option value="openrouter">OpenRouter</option>') + '</select>') +
+    fieldHtml('cfg-apikey-value', 'API key', '<input class="input mono" id="cfg-apikey-value" type="password" autocomplete="off" placeholder="Paste API key…">', 'Stored encrypted on this machine only.') +
+    fieldHtml('cfg-apimodel', 'Model name (optional)', '<input class="input" id="cfg-apimodel" placeholder="e.g. llama-3.3-70b-versatile">', 'The model this tool should call through that provider.') +
+    '</div>' +
+    '<div id="cfg-error"></div>' +
+    '<div class="row-actions" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn btn-secondary" data-close>Cancel</button>' +
+    '<button type="button" class="btn btn-primary" id="cfg-submit">Save &amp; Connect</button></div>'
+  );
+  m.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeModal); });
+  let mode = 'ollama';
+  m.querySelectorAll('[data-cfg-mode]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      mode = b.dataset.cfgMode;
+      m.querySelectorAll('[data-cfg-mode]').forEach(function (x) { x.classList.toggle('active', x === b); });
+      document.getElementById('cfg-ollama').hidden = mode !== 'ollama';
+      document.getElementById('cfg-apikey').hidden = mode !== 'api_key';
+    });
+  });
+  ollamaModelIds().then(function (models) {
+    const sel = document.getElementById('cfg-model');
+    if (sel) sel.innerHTML = models.map(function (id) { return '<option value="' + escAttr(id) + '">' + esc(id) + '</option>'; }).join('');
+  });
+  m.querySelector('#cfg-submit').addEventListener('click', async function () {
+    const btn = this;
+    const out = document.getElementById('cfg-error');
+    await withBusy(btn, async function () {
+      let body;
+      if (mode === 'ollama') {
+        const custom = document.getElementById('cfg-model-custom').value.trim();
+        const model = custom || document.getElementById('cfg-model').value;
+        if (!model) { out.innerHTML = errorPanel(new Error('Pick or type an Ollama model first.')); return; }
+        body = { mode: 'ollama', model: model };
+      } else {
+        const key = document.getElementById('cfg-apikey-value').value.trim();
+        if (!key) { out.innerHTML = errorPanel(new Error('Paste an API key first.')); return; }
+        body = { mode: 'api_key', provider: document.getElementById('cfg-apiprovider').value, key: key, model: document.getElementById('cfg-apimodel').value.trim() };
+      }
+      try {
+        await apiPost('/api/connect/providers/' + encodeURIComponent(p.id) + '/configure', body);
+        closeModal();
+        toast((p.label || p.id) + ' configured — connecting now', 'success');
+        await connectAfterConfigure(p, resultEl);
+      } catch (err) { out.innerHTML = errorPanel(err); }
+    });
+  });
+}
+async function connectAfterConfigure(p, resultEl) {
+  try {
+    const r = await apiPost('/api/connect/providers/' + encodeURIComponent(p.id) + '/connect', {});
+    if (r && r.test && r.test.ok) { toast((p.label || p.id) + ' connected', 'success'); route(); return; }
+    const st = await apiGet('/api/connect/providers/' + encodeURIComponent(p.id) + '/status');
+    if (st && st.provider && st.provider.connected) { toast((p.label || p.id) + ' connected', 'success'); route(); return; }
+    toast('Configuration saved for ' + (p.label || p.id) + ((r && r.message) ? ' — ' + r.message : ' — press Test on its card to verify.'), 'success');
+    route();
+  } catch (e) {
+    if (resultEl) resultEl.innerHTML = errorPanel(e);
+    else toast('Connect failed: ' + e.message, 'error');
+  }
+}
+
 function providerCard(p) {
   const freeModels = Array.isArray(p.free_models) ? p.free_models : [];
   const modelOptions = freeModels.map(function (m) {
@@ -2001,9 +2545,13 @@ function providerCard(p) {
   if (p.connect_kind === 'none') {
     connectBtn = '<button class="btn btn-secondary" disabled>Always available</button>';
   } else if (p.status === 'not_installed') {
-    connectBtn = '<button class="btn btn-secondary" disabled>Not installed</button>';
+    connectBtn = provInstallMode(p) === 'manual'
+      ? '<button class="btn btn-primary" data-manual="' + escAttr(p.id) + '">Download &amp; Connect</button>'
+      : '<button class="btn btn-primary" data-install="' + escAttr(p.id) + '">Install &amp; Connect</button>';
   } else if (p.connect_kind === 'api_key') {
     connectBtn = '<button class="btn btn-primary" data-connect="' + escAttr(p.id) + '">' + (p.status === 'connected' ? 'Update key' : 'Connect') + '</button>';
+  } else if (TERMINAL_CLI_IDS.indexOf(p.id) >= 0) {
+    connectBtn = '<button class="btn btn-primary" data-connect="' + escAttr(p.id) + '">Configure &amp; Connect</button>';
   } else {
     connectBtn = '<button class="btn btn-primary" data-connect="' + escAttr(p.id) + '">Connect</button>';
   }
@@ -2014,7 +2562,6 @@ function providerCard(p) {
     '<div class="row-actions">' + costBadge(p) + (p.active ? '<span class="pill info">active now</span>' : '') + '</div>' +
     (p.cost_note ? '<div class="small muted">' + esc(p.cost_note) + '</div>' : '') +
     (provDetail(p) ? '<div class="small muted">' + esc(provDetail(p)) + '</div>' : '') +
-    (p.status === 'not_installed' && p.install_hint ? '<div class="small muted">Install: <span class="mono">' + esc(p.install_hint) + '</span> — or re-run setup.bat, which installs the whole toolchain.</div>' : '') +
     (freeModels.length || p.active_model
       ? '<div class="field" style="margin:0"><label for="model-' + escAttr(p.id) + '">Active model</label>' +
         '<select class="input prov-model" id="model-' + escAttr(p.id) + '" data-model-for="' + escAttr(p.id) + '">' + extraOption + modelOptions + '</select>' +
@@ -2141,6 +2688,19 @@ function wireFinishedButton(p, resultEl) {
 
 async function handleConnect(p, resultEl) {
   if (p.connect_kind === 'api_key') { openKeyModal(p); return; }
+  if (p.status === 'not_installed') {
+    if (provInstallMode(p) === 'manual') { openManualInstallModal(p); return; }
+    installAndConnect(p, resultEl);
+    return;
+  }
+  if (TERMINAL_CLI_IDS.indexOf(p.id) >= 0) { openConfigModal(p, resultEl); return; }
+  await launchConnect(p, resultEl);
+}
+
+/* The pre-existing connect behaviour: CLI browser OAuth (with status
+   polling) and local-provider test calls. */
+async function launchConnect(p, resultEl) {
+  if (!resultEl) return;
   try {
     const r = await apiPost('/api/connect/providers/' + encodeURIComponent(p.id) + '/connect', {});
     if (r && r.launched) {
@@ -2158,23 +2718,29 @@ async function handleConnect(p, resultEl) {
 }
 
 ROUTES.models = async function () {
-  setTitle('Connect / Models');
+  setTitle('Connect AI');
   stopConnectPolling();
-  view().innerHTML = pageHead('Connect / Models', 'Connect your subscription CLIs and API keys. Logins and keys never leave this machine.', '<button class="btn btn-secondary" id="prov-refresh">Refresh status</button>') + skeletonRows(6);
-  document.getElementById('prov-refresh').addEventListener('click', function () { route(); });
+  view().innerHTML = pageHead('Connect AI', 'Connect your subscription CLIs and API keys. Logins and keys never leave this machine.', '<button class="btn btn-secondary" id="prov-refresh">Refresh status</button>') + skeletonRows(6);
+  document.getElementById('prov-refresh').addEventListener('click', function () { connectState.forceRefresh = true; route(); });
   let data = null, chainData = null, err = null;
-  try {
-    data = await apiPost('/api/connect/refresh', {});
-  } catch (e) {
-    try { data = await apiGet('/api/connect/providers'); } catch (e2) { err = e2; }
+  /* P1-7: a page visit reads ONLY the cached snapshot (GET providers +
+     chain). The force-refresh POST fires solely from the Refresh status
+     button, which sets connectState.forceRefresh before re-routing. */
+  if (connectState.forceRefresh) {
+    connectState.forceRefresh = false;
+    try { data = await apiPost('/api/connect/refresh', {}); }
+    catch (e) { try { data = await apiGet('/api/connect/providers'); } catch (e2) { err = e2; } }
+  } else {
+    try { data = await apiGet('/api/connect/providers'); } catch (e) { err = e; }
   }
   try { chainData = await apiGet('/api/connect/chain'); } catch (e) { chainData = null; }
   if (err) {
-    view().innerHTML = pageHead('Connect / Models', '') + errorPanel(err, 'route()');
+    view().innerHTML = pageHead('Connect AI', '') + errorPanel(err, 'route()');
     return;
   }
   connectState.providers = (data && data.providers) || [];
   connectState.chain = (chainData && chainData.chain) || [];
+  if (chainData) chainCache = { at: Date.now(), data: chainData };
   connectState.active = (chainData && chainData.active) || (data && data.active) || '';
   const activeById = {};
   connectState.chain.forEach(function (link) { if (link.active) activeById[link.id] = true; });
@@ -2200,6 +2766,19 @@ ROUTES.models = async function () {
         const p = connectState.providers.find(function (x) { return x.id === b.dataset.connect; });
         const resultEl = grid.querySelector('[data-prov-result="' + b.dataset.connect + '"]');
         if (p) handleConnect(p, resultEl);
+      });
+    });
+    grid.querySelectorAll('[data-install]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        const p = connectState.providers.find(function (x) { return x.id === b.dataset.install; });
+        const resultEl = grid.querySelector('[data-prov-result="' + b.dataset.install + '"]');
+        if (p) installAndConnect(p, resultEl);
+      });
+    });
+    grid.querySelectorAll('[data-manual]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        const p = connectState.providers.find(function (x) { return x.id === b.dataset.manual; });
+        if (p) openManualInstallModal(p);
       });
     });
     grid.querySelectorAll('[data-test-prov]').forEach(function (b) {
@@ -2229,7 +2808,7 @@ ROUTES.models = async function () {
     const link = connectState.chain.find(function (l) { return l.entry === entry; });
     return link ? link.label : entry;
   };
-  view().innerHTML = pageHead('Connect / Models', 'Connect your subscription CLIs and API keys. Logins and keys never leave this machine.', '<button class="btn btn-secondary" id="prov-refresh">Refresh status</button>') +
+  view().innerHTML = pageHead('Connect AI', 'Connect your subscription CLIs and API keys. Logins and keys never leave this machine.', '<button class="btn btn-secondary" id="prov-refresh">Refresh status</button>') +
     (connectState.active ? '<div class="card" style="margin-bottom:16px"><span class="micro-label">Active provider</span><div style="font-weight:700;color:var(--text)">' + esc(connectState.active) + '</div><div class="small muted">The engine walks the fallback chain below and uses the first link that is installed, connected and ready — everything else is skipped automatically.</div></div>' : '') +
     '<div class="toolbar"><div class="segmented" role="group" aria-label="Provider filter">' +
     '<button data-filter="all"' + (connectState.filter === 'all' ? ' class="active"' : '') + '>All</button>' +
@@ -2249,7 +2828,7 @@ ROUTES.models = async function () {
         '<button class="btn btn-ghost btn-sm" data-down="' + i + '" ' + (i === chainOrder.length - 1 ? 'disabled' : '') + '>↓ Down</button></div>';
     }).join('') + '</div><div id="engine-error"></div></div>' +
     '<div class="card"><div class="micro-label">Privacy</div><div class="small muted">CLI logins live in each tool’s own files on this machine — OpenExplee only runs the tools locally and checks those files to show status. API keys are stored Fernet-encrypted in the local database and are only ever displayed masked.</div></div>';
-  document.getElementById('prov-refresh').addEventListener('click', function () { route(); });
+  document.getElementById('prov-refresh').addEventListener('click', function () { connectState.forceRefresh = true; route(); });
   view().querySelectorAll('[data-filter]').forEach(function (b) {
     b.addEventListener('click', function () {
       connectState.filter = b.dataset.filter;

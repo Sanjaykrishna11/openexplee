@@ -68,7 +68,7 @@ CATALOG: dict[str, dict] = {
         ),
     },
     "codex": {
-        "label": "Muse CLI", "kind": "cli", "badge": "Subscription CLI",
+        "label": "Codex CLI", "kind": "cli", "badge": "Subscription CLI",
         "connect_kind": "cli_login", "logo": "codex.svg",
         "cost": "paid",
         "cost_note": "Requires a paid ChatGPT plan (Plus/Pro/Team) — no free tier",
@@ -180,7 +180,7 @@ CATALOG: dict[str, dict] = {
         ),
     },
     "copilot": {
-        "label": "Muse CLI", "kind": "cli", "badge": "Subscription CLI",
+        "label": "GitHub Copilot CLI", "kind": "cli", "badge": "Subscription CLI",
         "connect_kind": "cli_login", "logo": "copilot.svg",
         "cost": "freemium",
         "cost_note": "Copilot Free plan works (limited monthly requests); paid plans raise limits",
@@ -640,6 +640,70 @@ CATALOG: dict[str, dict] = {
         ),
     },
 }
+
+# ------------------------------------------------------------- install specs
+# How POST /api/connect/providers/{id}/install installs each CLI:
+#   kind "npm"    — npm install -g <package>
+#   kind "script" — the vendor's official install script (per-platform argv;
+#                   a platform with no command falls back to the manual URL)
+#   kind "venv"   — isolated Python venv (Aider ONLY: .venv-aider at the
+#                   repo root, never the app's own .venv)
+#   kind "manual" — no automated install exists; the UI shows manual_url.
+INSTALL_SPECS: dict[str, dict] = {
+    "claude": {"kind": "npm", "package": "@anthropic-ai/claude-code"},
+    "codex": {"kind": "npm", "package": "@openai/codex"},
+    "opencode": {"kind": "npm", "package": "opencode-ai"},
+    "kilo": {"kind": "npm", "package": "@kilocode/cli"},
+    "gemini": {"kind": "npm", "package": "@google/gemini-cli"},
+    "copilot": {"kind": "npm", "package": "@github/copilot"},
+    "qwen": {"kind": "npm", "package": "@qwen-code/qwen-code"},
+    "continue": {"kind": "npm", "package": "@continuedev/cli"},
+    "antigravity": {
+        "kind": "script",
+        "command_win": ["powershell", "-NoProfile", "-ExecutionPolicy",
+                        "Bypass", "-Command",
+                        "Invoke-WebRequest -Uri "
+                        "'https://antigravity.google/cli/install.ps1' "
+                        "-OutFile \"$env:TEMP\\agy_install.ps1\"; "
+                        "& \"$env:TEMP\\agy_install.ps1\""],
+        "command_unix": ["bash", "-lc",
+                         "curl -fsSL https://antigravity.google/cli/install.sh | bash"],
+        "manual_url": "https://antigravity.google",
+    },
+    "goose": {
+        "kind": "script",
+        "command_win": ["powershell", "-NoProfile", "-ExecutionPolicy",
+                        "Bypass", "-Command",
+                        "Invoke-WebRequest -Uri "
+                        "'https://github.com/block/goose/releases/download/stable/download_cli.ps1' "
+                        "-OutFile \"$env:TEMP\\goose_install.ps1\"; "
+                        "& \"$env:TEMP\\goose_install.ps1\""],
+        "command_unix": ["bash", "-lc",
+                         "curl -fsSL https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.sh "
+                         "-o /tmp/goose_download_cli.sh && "
+                         "CONFIGURE=false bash /tmp/goose_download_cli.sh"],
+        "manual_url": "https://goose-docs.ai",
+    },
+    "kiro": {"kind": "manual", "manual_url": "https://kiro.dev",
+             "note": "Kiro CLI is not distributed via npm — download it "
+                     "from kiro.dev (or `winget install Amazon.KiroCLI` "
+                     "on Windows), then press Refresh status."},
+    "amazonq": {"kind": "manual", "manual_url": "https://kiro.dev",
+                "note": "Amazon Q CLI is deprecated and is not installed; "
+                        "install Kiro CLI instead — same free Builder ID login."},
+    "aider": {"kind": "venv", "package": "aider-chat",
+              "manual_url": "https://aider.chat"},
+}
+
+for _pid, _spec in INSTALL_SPECS.items():
+    if _pid in CATALOG:
+        CATALOG[_pid]["install"] = _spec
+
+
+def install_spec(provider_id: str) -> dict:
+    entry = get(provider_id) or {}
+    return entry.get("install") or {}
+
 
 # Default fallback chain (engine priority). Per-CLI entries are "cli:<name>";
 # the runtime skips anything not installed / not connected / keyless.

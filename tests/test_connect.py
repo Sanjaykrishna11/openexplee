@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -110,7 +111,24 @@ def test_default_chain_order():
         assert pid in chain, pid
 
 
-def _write_fake_cli(bindir: Path, binary: str, body: str) -> None:
+def _write_fake_cli(bindir: Path, binary: str, body: str,
+                    win_body: str | None = None) -> None:
+    """Write a fake CLI in a platform-correct way.
+
+    POSIX: an extensionless #!/bin/sh script (unchanged, original form).
+    Windows: an extensionless sh script can never be found by
+    shutil.which (PATHEXT has no empty extension) nor executed — that
+    Unix-only assumption is why these tests failed on Windows with
+    WinError 2. So on win32 the fake is a `<binary>.cmd` shim (found via
+    PATHEXT, launched by production code through cmd.exe /c) that runs an
+    equivalent Python script (`win_body`) with the same behaviour.
+    """
+    if sys.platform.startswith("win"):
+        assert win_body is not None, f"fake {binary} needs a win_body"
+        (bindir / f"{binary}.py").write_text(win_body)
+        (bindir / f"{binary}.cmd").write_text(
+            f'@echo off\r\npython "%~dp0{binary}.py" %*\r\n')
+        return
     script = bindir / binary
     script.write_text("#!/bin/sh\n" + body)
     script.chmod(script.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP
@@ -126,6 +144,9 @@ def clean_env(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("PATH", str(bindir))
     monkeypatch.setenv("HOME", str(home))
+    # expanduser() reads USERPROFILE (not HOME) on Windows — set both so
+    # the fake HOME works on every platform.
+    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("OPENEXPLEE_PROVIDER", raising=False)
     from app.providers import registry
 
@@ -144,7 +165,12 @@ def test_chain_skips_everything_unconnected_to_mock(clean_env):
 def test_chain_skips_installed_but_logged_out_cli(clean_env):
     _write_fake_cli(clean_env["bin"], "codex",
                     'if [ "$1" = "--version" ]; then echo "codex 1.0-fake"; exit 0; fi\n'
-                    'echo "should not be used"\n')
+                    'echo "should not be used"\n',
+                    win_body="import sys\n"
+                             "if len(sys.argv) > 1 and sys.argv[1] == '--version':\n"
+                             "    print('codex 1.0-fake')\n"
+                             "else:\n"
+                             "    print('should not be used')\n")
     from app.providers import registry
 
     assert registry.cli_usable("codex") is False  # no ~/.codex/auth.json
@@ -155,7 +181,12 @@ def test_chain_skips_installed_but_logged_out_cli(clean_env):
 def test_chain_uses_connected_cli_and_skips_missing_first_link(clean_env):
     _write_fake_cli(clean_env["bin"], "codex",
                     'if [ "$1" = "--version" ]; then echo "codex 1.0-fake"; exit 0; fi\n'
-                    'echo "fake-codex-answer"\n')
+                    'echo "fake-codex-answer"\n',
+                    win_body="import sys\n"
+                             "if len(sys.argv) > 1 and sys.argv[1] == '--version':\n"
+                             "    print('codex 1.0-fake')\n"
+                             "else:\n"
+                             "    print('fake-codex-answer')\n")
     codex_dir = clean_env["home"] / ".codex"
     codex_dir.mkdir()
     (codex_dir / "auth.json").write_text('{"tokens": {"id_token": "x"}}')
@@ -238,10 +269,24 @@ if [ "$1" = "auth" ]; then
   exit 0
 fi
 echo "fake-kilo-run: $*"
+""", win_body="""\
+import os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args and args[0] == "--version":
+    print("kilo 7.0-fake"); sys.exit(0)
+if args and args[0] == "auth":
+    home = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
+    d = home / ".local" / "share" / "kilo"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "auth.json").write_text('{"kilo": {"type": "api", "key": "fake"}}')
+    sys.exit(0)
+print("fake-kilo-run: " + " ".join(args))
 """)
     monkeypatch.setenv("PATH", str(bindir) + os.pathsep
                        + os.environ.get("PATH", ""))
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # expanduser on Windows
     from app.providers import registry
 
     registry.clear_cache()
@@ -342,3 +387,94 @@ def test_setup_scripts_install_the_toolchain():
     sh = (REPO / "setup.sh").read_text(encoding="utf-8", errors="ignore")
     for needle in ("@kilocode/cli", "@anthropic-ai/claude-code"):
         assert needle in sh, needle
+
+
+# ------------------------------------------------- Lane A audit-fix coverage
+def test_provider_labels_are_not_duplicates():
+    from app.providers import catalog, cli_bridge
+
+    assert cli_bridge.CLI_META["codex"]["label"] == "Codex CLI"
+    assert cli_bridge.CLI_META["copilot"]["label"] == "GitHub Copilot CLI"
+    assert catalog.get("codex")["label"] == "Codex CLI"
+    assert catalog.get("copilot")["label"] == "GitHub Copilot CLI"
+
+
+def test_install_specs_cover_every_cli():
+    from app.providers import catalog
+
+    for pid in catalog.CLI_IDS:
+        spec = catalog.install_spec(pid)
+        assert spec.get("kind") in ("npm", "script", "venv", "manual"), pid
+        if spec["kind"] == "npm":
+            assert spec["package"], pid
+        if spec["kind"] == "manual":
+            assert spec["manual_url"], pid
+    # Aider installs into the isolated venv, never the app venv.
+    assert catalog.install_spec("aider")["kind"] == "venv"
+
+
+def test_install_endpoint_kiro_is_manual_task(auth_client):
+    client, headers, _ = auth_client
+    resp = client.post("/api/connect/providers/kiro/install",
+                       headers=headers)
+    assert resp.status_code == 200, resp.text
+    task_id = resp.json()["task_id"]
+    assert resp.json()["install"]["manual_url"] == "https://kiro.dev"
+    task = None
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        # GET /api/tasks/{id} returns the task row directly (+ logs).
+        task = client.get(f"/api/tasks/{task_id}",
+                          headers=headers).json()
+        if task and task["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    assert task is not None and task["status"] == "failed"
+    assert "kiro.dev" in (task.get("error") or "")
+
+
+def test_configure_goose_writes_real_config_without_key(
+        auth_client, tmp_path, monkeypatch):
+    client, headers, _ = auth_client
+    home = tmp_path / "home"
+    home.mkdir()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _write_fake_cli(bindir, "goose",
+                    'if [ "$1" = "--version" ]; then echo "goose 7.7.7-fake"; exit 0; fi\n'
+                    'echo "fake-goose"\n',
+                    win_body="import sys\n"
+                             "print('goose 7.7.7-fake' if sys.argv[1:] == ['--version'] else 'fake-goose')\n")
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep
+                       + os.environ.get("PATH", ""))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    resp = client.post("/api/connect/providers/goose/configure",
+                       headers=headers,
+                       json={"mode": "api_key", "provider": "groq",
+                             "key": "gsk-configure-secret",
+                             "model": "llama-3.3-70b-versatile"})
+    assert resp.status_code == 200, resp.text
+    cfg = Path(resp.json()["config_path"])
+    assert cfg.is_file()
+    text = cfg.read_text(encoding="utf-8")
+    assert "GOOSE_PROVIDER" in text and "llama-3.3-70b-versatile" in text
+    # The BYOK key is NEVER in the tool's config file — encrypted store only.
+    assert "gsk-configure-secret" not in text
+    from app.api.settings_api import _get_setting
+
+    raw = _get_setting("provider_keys", {}) or {}
+    assert raw["groq"]["api_key"] != "gsk-configure-secret"
+    assert "gsk-configure-secret" not in str(raw)
+    # Config file present = goose's real login signal flips connected.
+    provider = client.get("/api/connect/providers/goose/status",
+                          headers=headers).json()["provider"]
+    assert provider["status"] == "connected"
+
+
+def test_configure_rejects_non_terminal_cli(auth_client):
+    client, headers, _ = auth_client
+    resp = client.post("/api/connect/providers/kilo/configure",
+                       headers=headers,
+                       json={"mode": "ollama", "model": "x"})
+    assert resp.status_code == 400

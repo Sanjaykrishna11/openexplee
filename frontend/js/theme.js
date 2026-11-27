@@ -45,7 +45,7 @@ async function syncThemeFromServer() {
 }
 
 /* Switcher markup — shared by the sidebar footer and Settings → Appearance.
-   Swatches are plain spans (no gradients): theme canvas + accent dot. */
+   Swatches are plain spans (flat colours only): theme canvas + accent dot. */
 function themeOptionsHtml(large) {
   const cur = currentTheme();
   const opt = function (name, label, desc, bg, dot) {

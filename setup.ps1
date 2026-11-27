@@ -3,22 +3,36 @@
 #   Right-click -> Run with PowerShell, or from a terminal:
 #       powershell -ExecutionPolicy Bypass -File setup.ps1
 #
-# What it does:
-#   1. Finds Python 3.12+ (clear error + download link if missing).
-#   2. Installs the AI toolchain (best effort - failures never stop
-#      setup): Node.js LTS, Git, the npm CLI tools (Claude Code, Codex,
-#      OpenCode, Gemini CLI, Kilo Code, Qwen Code, Muse CLI,
-#      Continue CLI), Goose, Antigravity CLI, and Aider (into .venv).
-#      Kiro CLI is manual (https://kiro.dev); Amazon Q is skipped
-#      (replaced by Kiro). A summary table prints at the end.
-#   3. Creates .venv (once) and installs requirements.txt into it
+# Default (fast) flow - the app comes first:
+#   1. Finds Python 3.12+; if missing, installs it (winget
+#      Python.Python.3.12 --scope user, or the python.org silent
+#      installer with PrependPath=1).
+#   2. Creates .venv (once) and installs requirements.txt into it
 #      (skipped on later runs while requirements.txt is unchanged).
-#   4. Copies .env.example -> .env if .env is missing.
-#   5. Starts the app, waits until http://localhost:8000 answers,
+#   3. Copies .env.example -> .env if .env is missing.
+#   4. Starts the app, waits until http://localhost:8000 answers,
 #      then opens your default browser there and prints the link.
-#   6. If OpenExplee is already running, it just opens the browser.
+#   5. If OpenExplee is already running, it just opens the browser.
 #
+# Optional extras (only with these switches):
+#   -WithClis   Also install the AI toolchain (best effort - failures
+#               never stop setup): Node.js LTS, Git, the npm CLI tools
+#               (Claude Code, Codex, OpenCode, Gemini CLI, Kilo Code,
+#               Qwen Code, Muse CLI, Continue CLI), Goose and
+#               Antigravity CLI. Kiro CLI is manual (https://kiro.dev);
+#               Amazon Q is skipped (replaced by Kiro). A summary
+#               table prints at the end.
+#   -WithAider  Also install Aider - into an ISOLATED .venv-aider
+#               environment, never into the app .venv. (It can also be
+#               installed later from the app's Connect Accounts page.)
+#
+# All winget installs use --scope user, so no admin/UAC prompt.
 # Re-running is fast and safe (idempotent). Press Enter here to stop.
+
+param(
+    [switch]$WithClis,
+    [switch]$WithAider
+)
 
 $ErrorActionPreference = 'Stop'
 Set-Location -Path $PSScriptRoot
@@ -169,14 +183,46 @@ foreach ($cand in $candidates) {
     if ($LASTEXITCODE -eq 0) { $PyExe = $cand.Exe; $PyArgs = $cand.Args; break }
 }
 if (-not $PyExe) {
-    Fail "Python 3.12 or newer was not found on this PC.`n`n  1. Download Python from https://www.python.org/downloads/`n  2. Run the installer and TICK the box 'Add Python to PATH'.`n  3. Run setup.ps1 again."
+    # Python is missing - install it: winget (user scope, no UAC)
+    # first, then the official python.org silent installer.
+    Write-Host "==> Python 3.12+ was not found - installing it now..."
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        try { & winget install -e --id Python.Python.3.12 --scope user --silent --accept-source-agreements --accept-package-agreements 2>$null | Out-Null } catch {}
+        Refresh-PathEx
+    }
+    if (-not (Get-Command python -ErrorAction SilentlyContinue) -and
+        -not (Get-Command py -ErrorAction SilentlyContinue)) {
+        $PyInstaller = Join-Path $env:TEMP 'python-3.12.10-amd64.exe'
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $PyInstaller -ErrorAction Stop
+            Start-Process $PyInstaller -ArgumentList @('/quiet', 'InstallAllUsers=0', 'PrependPath=1', 'Include_launcher=1', 'Include_pip=1', 'Include_test=0') -Wait
+        } catch {}
+        Refresh-PathEx
+    }
+    foreach ($cand in $candidates) {
+        if (-not (Get-Command $cand.Exe -ErrorAction SilentlyContinue)) { continue }
+        & $cand.Exe @($cand.Args) -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)" 2>$null
+        if ($LASTEXITCODE -eq 0) { $PyExe = $cand.Exe; $PyArgs = $cand.Args; break }
+    }
+}
+if (-not $PyExe) {
+    Fail "Python could not be installed automatically.`n`n  1. Download Python from https://www.python.org/downloads/`n  2. Run the installer and TICK the box 'Add Python to PATH'.`n  3. Run setup.ps1 again."
 }
 $PyVersion = (& $PyExe @PyArgs --version 2>&1) -join ' '
 Write-Host "==> Using $PyVersion ($PyExe $($PyArgs -join ' '))"
 
-# ------------------------------------------- toolchain (best effort only)
-# Nothing in this section may abort setup: ErrorActionPreference is
-# relaxed for the whole phase and every result lands in the summary.
+# ------------------------------------------- toolchain (OPT-IN: -WithClis)
+# Skipped entirely in the default fast flow - the app does not need
+# any of it to run. With -WithClis it runs here, clearly separated
+# from the app setup; every step is best effort: nothing in this
+# section may abort setup, ErrorActionPreference is relaxed for the
+# whole phase and every result lands in the summary.
+if (-not $WithClis) {
+    Write-Host "==> Skipping the AI CLI toolchain (the app does not need it)."
+    Write-Host "    To install Node.js, Git and the AI CLIs too, run:  .\setup.ps1 -WithClis"
+    Add-Tc 'SKIPPED' 'AI CLI toolchain' 'Run .\setup.ps1 -WithClis to install it'
+} else {
 Write-Host "==> Toolchain: Node.js, Git and AI CLI tools (best effort)..."
 $PrevEAP = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
@@ -186,7 +232,7 @@ try {
         Add-Tc 'OK' 'Node.js LTS (already installed)'
     } else {
         if (Test-Cmd 'winget') {
-            try { & winget install -e --id OpenJS.NodeJS.LTS --silent --accept-source-agreements --accept-package-agreements 2>$null | Out-Null } catch {}
+            try { & winget install -e --id OpenJS.NodeJS.LTS --scope user --silent --accept-source-agreements --accept-package-agreements 2>$null | Out-Null } catch {}
             Refresh-PathEx
         }
         if (-not (Test-Cmd 'node')) {
@@ -206,7 +252,7 @@ try {
         Add-Tc 'OK' 'Git (already installed)'
     } else {
         if (Test-Cmd 'winget') {
-            try { & winget install -e --id Git.Git --silent --accept-source-agreements --accept-package-agreements 2>$null | Out-Null } catch {}
+            try { & winget install -e --id Git.Git --scope user --silent --accept-source-agreements --accept-package-agreements 2>$null | Out-Null } catch {}
             Refresh-PathEx
         }
         if (Test-Cmd 'git') { Add-Tc 'OK' 'Git' }
@@ -229,7 +275,7 @@ try {
     } else {
         $KiroOk = $false
         if (Test-Cmd 'winget') {
-            try { & winget install -e --id Amazon.KiroCLI --silent --accept-source-agreements --accept-package-agreements 2>$null | Out-Null } catch {}
+            try { & winget install -e --id Amazon.KiroCLI --scope user --silent --accept-source-agreements --accept-package-agreements 2>$null | Out-Null } catch {}
             Refresh-PathEx
             $KiroOk = Test-Cmd 'kiro-cli'
         }
@@ -270,6 +316,7 @@ try {
 }
 $ErrorActionPreference = $PrevEAP
 Write-Host "==> Toolchain phase done - continuing with OpenExplee setup."
+}
 
 # Port busy with something that is not OpenExplee?
 if (Test-PortOpen $Port) {
@@ -310,18 +357,32 @@ if (-not $NeedInstall) {
     Set-Content -Path $Stamp -Value $ReqHash -NoNewline
 }
 
-# ------------------------------------------------- aider into venv (best effort)
-Write-Host "==> Installing Aider into the app environment (best effort)..."
-$PrevEAP = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-if (Test-Path '.venv\Scripts\aider.exe') {
-    Add-Tc 'OK' 'Aider (already installed)'
+# --------------------------------------- aider (OPT-IN: -WithAider)
+# Aider is NEVER installed into the app .venv. Opt-in only, into its
+# own isolated .venv-aider environment. Without -WithAider it is
+# skipped here; it can also be installed later from the app's
+# Connect Accounts page (Install button).
+if (-not $WithAider) {
+    Write-Host "==> Skipping Aider (isolated install: .\setup.ps1 -WithAider, or the in-app Install button)."
+    Add-Tc 'SKIPPED' 'Aider' 'Isolated .venv-aider install: .\setup.ps1 -WithAider or the in-app Install button'
 } else {
-    try { & $VPy -m pip install aider-chat 2>$null | Out-Null } catch {}
-    if (Test-Path '.venv\Scripts\aider.exe') { Add-Tc 'OK' 'Aider' }
-    else { Add-Tc 'FAILED' 'Aider' 'Re-run in a terminal: .venv\Scripts\python.exe -m pip install aider-chat' }
+    Write-Host "==> Installing Aider into its isolated .venv-aider environment (best effort)..."
+    $PrevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    if (Test-Path '.venv-aider\Scripts\aider.exe') {
+        Add-Tc 'OK' 'Aider (.venv-aider, already installed)'
+    } else {
+        if (-not (Test-Path '.venv-aider\Scripts\python.exe')) {
+            try { & $PyExe @PyArgs -m venv .venv-aider } catch {}
+        }
+        if (Test-Path '.venv-aider\Scripts\python.exe') {
+            try { & '.venv-aider\Scripts\python.exe' -m pip install aider-chat 2>$null | Out-Null } catch {}
+        }
+        if (Test-Path '.venv-aider\Scripts\aider.exe') { Add-Tc 'OK' 'Aider (.venv-aider)' }
+        else { Add-Tc 'FAILED' 'Aider (.venv-aider)' 'Re-run in a terminal: .venv-aider\Scripts\python.exe -m pip install aider-chat' }
+    }
+    $ErrorActionPreference = $PrevEAP
 }
-$ErrorActionPreference = $PrevEAP
 
 # ---------------------------------------------------------------- start
 if (-not (Test-Path 'data')) { New-Item -ItemType Directory 'data' | Out-Null }
