@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="geist">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>OpenExplee — Agentic GTM Platform</title>
+<script>
+/* Theme boot: apply the saved theme before first paint (no flash).
+   localStorage wins instantly; the account setting syncs after login. */
+(function () {
+  var t = 'geist';
+  try { t = localStorage.getItem('oe_theme') || 'geist'; } catch (e) { /* private mode */ }
+  if (t !== 'editorial') t = 'geist';
+  document.documentElement.dataset.theme = t;
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="theme-geist.css">
+<link rel="stylesheet" href="theme-editorial.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181B'/%3E%3Ctext x='16' y='22' font-size='17' font-family='sans-serif' font-weight='700' fill='white' text-anchor='middle'%3EO%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<div id="auth-root"></div>
+
+<div id="app" hidden>
+  <aside class="sidebar" aria-label="Main navigation">
+    <div class="sidebar-brand">
+      <div class="logo-mark" aria-hidden="true">O</div>
+      <span class="brand-name">OpenExplee</span>
+    </div>
+
+    <div style="position:relative">
+      <button class="project-switcher" id="project-switcher" aria-haspopup="listbox" aria-expanded="false">
+        <span class="ps-dot" aria-hidden="true"></span>
+        <span class="ps-text" style="min-width:0">
+          <span class="ps-name" id="ps-name">No project</span><br>
+          <span class="ps-sub" id="ps-sub">Select or create a project</span>
+        </span>
+        <span class="ps-text" style="margin-left:auto" aria-hidden="true">▾</span>
+      </button>
+      <div id="project-menu" class="search-results" style="left:12px;right:12px;top:64px" hidden></div>
+    </div>
+
+    <nav id="sidebar-nav" aria-label="Sections"></nav>
+
+    <div class="sidebar-footer">
+      <div class="micro-label" id="theme-switch-label" style="margin-bottom:6px">Theme</div>
+      <div class="theme-switch" role="radiogroup" aria-labelledby="theme-switch-label">
+        <button type="button" class="theme-opt" role="radio" aria-checked="true" data-theme-opt="geist" title="Switch to the Geist theme">
+          <span class="theme-swatch" style="background:#FAFAFA"><i style="background:#0B8F7A"></i></span>
+          <span class="theme-opt-text"><strong>Geist</strong></span>
+        </button>
+        <button type="button" class="theme-opt" role="radio" aria-checked="false" data-theme-opt="editorial" title="Switch to the Editorial theme">
+          <span class="theme-swatch" style="background:#F7F6F2"><i style="background:#EF765C"></i></span>
+          <span class="theme-opt-text"><strong>Editorial</strong></span>
+        </button>
+      </div>
+      <div class="engine-pill" id="engine-pill-sidebar">
+        <span class="dot off" id="engine-dot-sidebar"></span>
+        <span class="ep-text" id="engine-text-sidebar">Engine: checking…</span>
+      </div>
+      <div class="ep-text" style="margin-top:8px">
+        <a href="#/deployment" style="color:var(--text-link);font-size:12.5px">Deployment &amp; engine setup</a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <div class="mobile-topbar" id="mobile-nav" aria-label="Mobile navigation"></div>
+    <header class="topbar">
+      <span class="tb-title" id="topbar-title">Dashboard</span>
+      <div class="topbar-search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="global-search" placeholder="Jump to a section… (e.g. leads, inbox, models)" aria-label="Global search — jump to a section" autocomplete="off">
+        <div class="search-results" id="search-results" hidden></div>
+      </div>
+      <div class="topbar-right">
+        <span class="engine-pill light" id="engine-pill-top"><span class="dot off" id="engine-dot-top"></span><span id="engine-text-top">Engine: …</span></span>
+        <button class="user-chip" id="user-chip" title="Account">
+          <span class="avatar" id="user-avatar">?</span>
+          <span class="small" id="user-name" style="font-weight:600"></span>
+        </button>
+        <button class="btn btn-secondary btn-sm" id="logout-btn">Log out</button>
+      </div>
+    </header>
+    <main id="view" tabindex="-1" aria-live="off"></main>
+  </div>
+</div>
+
+<div id="modal-root"></div>
+<div id="toasts" aria-live="polite"></div>
+
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/theme.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

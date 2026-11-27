@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openexplee"
+version = "0.1.0"
+description = "OpenExplee — a free, open-source, Explee-inspired agentic GTM platform. Bring your own keys (or none: local models, local CLIs and a built-in mock provider work out of the box)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "OpenExplee contributors" }]
+keywords = ["gtm", "lead-generation", "agents", "fastapi", "open-source"]
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2",
+    "httpx",
+    "cryptography",
+    "argon2-cffi",
+    "apscheduler",
+    "beautifulsoup4",
+    "python-multipart",
+]
+
+[project.optional-dependencies]
+search = ["ddgs"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

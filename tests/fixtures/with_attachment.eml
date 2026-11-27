@@ -1,0 +1,26 @@
+From: Carol Billing <carol@vendor.example>
+To: bob@openexplee.test
+Subject: Invoice INV-1042 attached
+Message-ID: <inv-1042@vendor.example>
+Date: Tue, 11 Nov 2026 08:05:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUNDARY42"
+
+--BOUNDARY42
+Content-Type: text/plain; charset="utf-8"
+
+Hi Bob,
+
+Please find invoice INV-1042 attached. Payment is due by 30 November 2026.
+
+Regards,
+Carol
+
+--BOUNDARY42
+Content-Type: text/plain; name="invoice-1042.txt"
+Content-Disposition: attachment; filename="invoice-1042.txt"
+Content-Transfer-Encoding: base64
+
+SW52b2ljZSBJTlYtMTA0MgpBbW91bnQ6ICQxLDIwMC4wMApEdWU6IDMwIE5vdmVtYmVyIDIwMjYK
+
+--BOUNDARY42--

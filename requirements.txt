@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+pydantic>=2
+httpx
+cryptography
+argon2-cffi
+apscheduler
+beautifulsoup4
+python-multipart
+# ddgs  # optional: DuckDuckGo search backend for Lane 4 (pip install ddgs)
