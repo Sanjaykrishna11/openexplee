@@ -538,3 +538,100 @@ integration pass. **Full suite after this pass: 156 passed, 1 xfailed,
   itself was a Windows number and only Windows can confirm its death.
 - Pixel-level layout at exactly 1280×800 in a real browser (overflow fix
   is standards-based CSS on the verified DOM, asserted by source tests).
+
+## Update 2026-11-28: Audit v3 — keyless parallel hunt, Smart Q&A, onboarding
+
+Implemented by Lanes A (backend endpoints), B (search core), C (frontend),
+plus a coordinator integration fix and Lane D (tests/docs/this report).
+
+- **V3-P0-1 — flat outreach sequence create.** `POST /api/outreach/sequences`
+  (was 405) creates a sequence from `{segment_id, name, steps, status}`;
+  the frontend sequence builder posts there. Also landed:
+  `GET /api/tasks/{id}/logs` → `{"logs": [...]}` (404 for a missing task)
+  and `POST /api/tools/{id}/install` for installable tools.
+- **V3-P0-2 — keyless parallel hunt.** `app/search/parallel_hunt.py`:
+  6 engines (jobspy, maps, osint, web, linkedin, community) run in a
+  `ThreadPoolExecutor` (max 5 workers, 20s per source), per-source status
+  `done | empty | unavailable | timeout | error`, `PROGRESS {json}` task
+  logs, dedupe by domain/LinkedIn/name, then enrich → email → score
+  (provider JSON, deterministic BANT/MEDDIC rubric fallback). A
+  zero-result hunt returns an honest message naming the sources and
+  suggesting a free search API key — never invented leads.
+  `POST /api/segments/{id}/hunt` runs it; legacy
+  `POST /api/segments/{id}/search` delegates to it.
+- **V3-P1-3 — email finder correctness.** `generate_candidates` skips
+  malformed locals (no `.@domain`); blank first+last names route
+  `find_email` to role mode (`find_role_emails`: contact/hello/info/
+  support, `mode == "role"`); `verify_email_smtp` is capped by
+  `budget_seconds=5.0` and returns `unknown` with a timeout note when
+  the budget runs out mid-probe.
+- **V3-P1-4 — crawler fallback.** `crawler.fetch_url_text` falls back to
+  the Jina Reader when a direct fetch fails; enrichment uses it.
+- **V3-P1-5 — runner + sequence prompt.** The agent runner handles
+  `lead_hunt` tasks; `outreach.generate_sequence`'s prompt now includes
+  the project goal and research profile.
+- **V3-Feat-6 — Smart Q&A.** `GET /api/projects/{id}/smart-qa` returns 3
+  questions built from the learned profile: target (plain-string
+  options, custom allowed), goal (`{value,label}` options + link input),
+  and engines (catalog options pre-selected by `tool_selector`, each
+  with its reason). The project page renders it as the Step-2 Smart Q&A
+  card.
+- **V3-Feat-7 — SalesGPT inbox stages.** `inbox_gtm.STAGE_BY_CATEGORY`
+  maps the 8 reply categories to stage labels (e.g. interested →
+  "Evaluating — interested"); `stage_label` is present in
+  `classify_message` output and in classified list rows.
+- **V3-Arch-8 — deterministic engine selection + onboarding.**
+  `app/search/tool_selector.py`: `engine_catalog()` (exactly the 6 ids)
+  and `select_engines()` — priority local > ecommerce > enterprise >
+  SaaS > default, 3–4 picks with a reason each. Onboarding endpoints
+  `GET|POST /api/projects/{id}/onboarding` persist
+  `onboarding_status`/`onboarding_answers` on the project row
+  (statuses: completed/skipped; invalid → 422; persistence only — no
+  goal/segment side effects). The frontend onboarding wizard
+  (`maybeOpenOnboarding`) walks the 3 Smart Q&A questions one at a time
+  with a "Question N of 3" indicator and a "Skip for now" action.
+- **V3-Arch-9 — honest tools catalog.** `app/tools_catalog/data.json`
+  now counts **26 integrated / 3 installable / 33 reference (62 total)**;
+  jobspy and jina-reader are `integrated`. The frontend shows honest
+  status pills + filter chips instead of fake install buttons.
+- **V3-Arch-10 — frontend hunt/sequence/research UX.** Structured
+  sequence builder (`.seq-step-row` rows with delay/subject/body inputs,
+  max 5 steps) + "Generate Sequence with AI"; hunt panel with engine
+  chips and PROGRESS polling; `pollResearch` now polls 45 × 3s and
+  updates the research card in place.
+
+### Measured facts (v3)
+
+- **Requirements:** `requirements.txt` adds `ddgs==9.16.1` and
+  `python-jobspy==1.5.0`. Verified: a scratch install of the two took
+  **63s**; the full install + `pip check` are clean, with no downgrades.
+- **Coordinator integration fix:** the backend Smart Q&A mixes option
+  shapes (Q1 target options are plain strings; Q2/Q3 are
+  `{value,label}` dicts), which broke frontend rendering. Lane C's
+  `sqNormOpt()` in `frontend/app.js` normalises both shapes and is used
+  by the Smart Q&A card and the onboarding wizard.
+- **Tests:** Lane D added `tests/test_audit_v3.py` — **28 tests, all
+  passing standalone** (hunt engines and SMTP fully faked; no live
+  network). Full-suite numbers are recorded in the verification note
+  below.
+- **Known flaky test:** `tests/test_audit_v2_perf.py` has one perf test
+  that is load-flaky — it passes standalone and can fail under full-suite
+  load. It is a timing assertion, not a v3 regression; the final numbers
+  below state both runs honestly.
+- **Fresh-boot smoke (Lane D, real uvicorn, scratch data dir, port
+  8791):** `GET /api/system/health` → `{"status":"ok","db_ok":true,
+  "provider":"mock"}`; register 200; create project 200;
+  `GET /api/projects/1/smart-qa` 200 with 3 questions (target/goal/
+  engines) and Q3 pre-selecting the SaaS picks
+  {jobspy, community, linkedin, osint}; frontend `/` served 200
+  (5,888 bytes, title "OpenExplee — Agentic GTM Platform").
+- `setup.bat`: byte-identical to the standalone copy in
+  `~/workspace/your_files/` — no refresh needed.
+
+### Verification (v3, Lane D final run)
+
+- New file `tests/test_audit_v3.py`: **28 passed** standalone (10.8s).
+- Full suite: **184 passed, 1 xfailed** in 20.7s (156 baseline + 28 new;
+  the 1 xfail is the pre-existing mock-provider tool-call test). The
+  load-flaky perf test in `tests/test_audit_v2_perf.py` **passed** in
+  this full run, so no standalone re-run was needed this time.

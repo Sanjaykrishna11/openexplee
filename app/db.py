@@ -310,6 +310,8 @@ _MIGRATIONS: dict[str, dict[str, str]] = {
         "research_profile": "TEXT",
         "research_sources": "TEXT",
         "researched_at": "TEXT",
+        "onboarding_status": "TEXT DEFAULT ''",
+        "onboarding_answers": "TEXT",
     },
 }
 

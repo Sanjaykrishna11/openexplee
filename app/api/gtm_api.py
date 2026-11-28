@@ -94,6 +94,26 @@ class SequenceIn(BaseModel):
     status: str = "active"
 
 
+class OutreachSequenceIn(BaseModel):
+    segment_id: int
+    name: str
+    steps: list[dict] = []
+    status: str = "draft"
+
+
+class OnboardingIn(BaseModel):
+    status: str
+    answers: dict = {}
+
+
+class HuntIn(BaseModel):
+    engines: list[str] | None = None
+
+
+class SegmentSearchIn(BaseModel):
+    engines: list[str] | None = None
+
+
 class SearchIn(BaseModel):
     query: str
     providers: list[str] | None = None
@@ -172,6 +192,38 @@ def delete_project(project_id: int, user=Depends(get_current_user)):
     if not projects.delete_project(project_id):
         raise HTTPException(status_code=404, detail="project not found")
     return {"deleted": True}
+
+
+# -------------------------------------------------------------- onboarding
+@router.get("/api/projects/{project_id}/smart-qa")
+def get_smart_qa(project_id: int, user=Depends(get_current_user)):
+    project = projects.get_project(project_id)
+    if project is None or project.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="project not found")
+    from app.gtm import onboarding
+    return onboarding.build_smart_qa(project)
+
+
+@router.get("/api/projects/{project_id}/onboarding")
+def get_onboarding(project_id: int, user=Depends(get_current_user)):
+    project = projects.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return {"status": project.get("onboarding_status") or "",
+            "answers": project.get("onboarding_answers") or {}}
+
+
+@router.post("/api/projects/{project_id}/onboarding")
+def post_onboarding(project_id: int, body: OnboardingIn,
+                    user=Depends(get_current_user)):
+    if projects.get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    from app.gtm import onboarding
+    try:
+        result = onboarding.set_onboarding(project_id, body.status, body.answers)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"status": result["status"], "answers": result["answers"]}
 
 
 # ----------------------------------------------------------------------- goal
@@ -261,11 +313,48 @@ def delete_segment(segment_id: int, user=Depends(get_current_user)):
 
 
 @router.post("/api/segments/{segment_id}/search")
-def run_segment_search(segment_id: int, user=Depends(get_current_user)):
+def run_segment_search(segment_id: int, body: SegmentSearchIn | None = None,
+                       user=Depends(get_current_user)):
+    engines = body.engines if body is not None else None
     try:
-        return leads.run_segment_search(segment_id)
+        try:
+            from app.search.parallel_hunt import run_hunt
+        except ImportError:
+            # Lane B's parallel hunt not landed yet: legacy engine.
+            return leads.run_segment_search(segment_id)
+        return run_hunt(segment_id, engines=engines)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/api/segments/{segment_id}/hunt")
+def hunt_segment(segment_id: int, body: HuntIn | None = None,
+                 user=Depends(get_current_user)):
+    segment = segments.get_segment(segment_id)
+    if segment is None:
+        raise HTTPException(status_code=404, detail="segment not found")
+    engines = body.engines if body is not None else None
+    project = None
+    if segment.get("project_id") is not None:
+        project = projects.get_project(segment["project_id"])
+    if engines:
+        engines_selected = list(engines)
+    else:
+        engines_selected = []
+        try:
+            from app.search.tool_selector import select_engines
+            engines_selected = [e["id"] for e in
+                                select_engines(project, segment) or []
+                                if isinstance(e, dict) and e.get("id")]
+        except Exception:  # noqa: BLE001 - selector unavailable: no preselect
+            engines_selected = []
+    from app.agents import tasks as task_store
+    task_id = task_store.create_task(
+        agent="scout", kind="lead_hunt",
+        title=f"Lead hunt — {segment.get('name', '')}",
+        payload={"segment_id": segment_id, "engines": engines})
+    return {"task_id": task_id, "status": "queued",
+            "engines_selected": engines_selected}
 
 
 # ----------------------------------------------------------------------- chat
@@ -343,6 +432,14 @@ def delete_lead(lead_id: int, user=Depends(get_current_user)):
 @router.get("/api/outreach/sequences")
 def list_sequences(segment_id: int | None = None, user=Depends(get_current_user)):
     return {"sequences": outreach.list_sequences(segment_id)}
+
+
+@router.post("/api/outreach/sequences")
+def create_sequence_flat(body: OutreachSequenceIn, user=Depends(get_current_user)):
+    if segments.get_segment(body.segment_id) is None:
+        raise HTTPException(status_code=404, detail="segment not found")
+    return outreach.create_sequence(body.segment_id, body.name, body.steps,
+                                    body.status)
 
 
 @router.post("/api/segments/{segment_id}/sequences")

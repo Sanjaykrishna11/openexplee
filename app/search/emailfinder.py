@@ -56,7 +56,8 @@ def generate_candidates(first: str, last: str, domain: str) -> list[dict]:
     seen: set[str] = set()
     for name, fmt in PATTERNS:
         local = _apply(fmt, first, last)
-        if not local:
+        if not local or local[0] in "._" or local[-1] in "._":
+            # Skip malformed locals (".@domain", "_@domain", "first.@domain").
             continue
         email = f"{local}@{domain}"
         if email not in seen:
@@ -129,7 +130,7 @@ def lookup_mx(domain: str) -> list[str]:
         return []
 
 
-def _smtp_rcpt(mx_host: str, email: str) -> int | None:
+def _smtp_rcpt(mx_host: str, email: str, timeout: float = 6.0) -> int | None:
     """One RCPT probe. Returns the SMTP code, or None when unreachable."""
     global _last_probe
     wait = _PROBE_INTERVAL - (time.time() - _last_probe)
@@ -137,7 +138,7 @@ def _smtp_rcpt(mx_host: str, email: str) -> int | None:
         time.sleep(wait)
     _last_probe = time.time()
     try:
-        with smtplib.SMTP(mx_host, 25, timeout=6) as smtp:
+        with smtplib.SMTP(mx_host, 25, timeout=max(0.5, timeout)) as smtp:
             smtp.helo("openexplee.local")
             smtp.mail("verify@openexplee.local")
             code, _msg = smtp.rcpt(email)
@@ -146,10 +147,19 @@ def _smtp_rcpt(mx_host: str, email: str) -> int | None:
         return None
 
 
-def verify_email_smtp(email: str) -> dict:
+def verify_email_smtp(email: str, budget_seconds: float = 5.0) -> dict:
     """SMTP verification with catch-all detection: first probe a random
     address on the domain — if the server accepts that too, the domain is
-    catch-all and no address can be truly verified."""
+    catch-all and no address can be truly verified.
+
+    The whole probe is capped at *budget_seconds* (default 5s): each RCPT
+    probe gets only the remaining budget, and if the budget runs out before
+    the real probe the result is "unknown" with an explicit timeout note."""
+    deadline = time.monotonic() + max(0.5, budget_seconds)
+
+    def _remaining() -> float:
+        return deadline - time.monotonic()
+
     domain = email.split("@")[-1].lower()
     mx_hosts = lookup_mx(domain)
     if not mx_hosts:
@@ -157,12 +167,16 @@ def verify_email_smtp(email: str) -> dict:
                 "note": "no MX records found (or DNS unavailable)"}
     mx = mx_hosts[0]
     random_local = "oe-verify-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=10))
-    random_code = _smtp_rcpt(mx, f"{random_local}@{domain}")
+    random_code = _smtp_rcpt(mx, f"{random_local}@{domain}", timeout=_remaining())
     if random_code is None:
         return {"email": email, "status": "unknown", "mx": mx_hosts, "catch_all": None,
                 "note": "SMTP server unreachable"}
+    if _remaining() <= 0:
+        return {"email": email, "status": "unknown", "mx": mx_hosts,
+                "catch_all": random_code in (250, 251),
+                "note": "SMTP probe timed out (5s cap)"}
     catch_all = random_code in (250, 251)
-    code = _smtp_rcpt(mx, email)
+    code = _smtp_rcpt(mx, email, timeout=_remaining())
     if code is None:
         status = "unknown"
     elif catch_all:
@@ -177,15 +191,67 @@ def verify_email_smtp(email: str) -> dict:
             "catch_all": catch_all, "smtp_code": code}
 
 
-def find_email(first: str, last: str, domain: str, verify: bool = True) -> dict:
+ROLE_LOCALS = ["contact", "hello", "info", "support"]
+
+
+def find_role_emails(domain: str, verify: bool = True,
+                     verify_timeout: float = 5.0) -> dict:
+    """Role-address lookup for a domain when no person name is known: try
+    contact@ / hello@ / info@ / support@, verify each within the time cap,
+    and return the best verdict. Never raises."""
+    domain = (domain or "").lower().strip()
+    if domain.startswith(("http://", "https://")):
+        domain = urlparse(domain).hostname or domain
+    note = "No person name given — looked up role addresses instead."
+    candidates = [{"email": f"{local}@{domain}", "pattern": "role"}
+                  for local in ROLE_LOCALS if domain]
+    if not candidates:
+        return {"email": "", "confidence": 0, "status": "unknown",
+                "pattern": "role", "mode": "role", "note": note,
+                "candidates": []}
+    if not verify:
+        best = candidates[0]
+        return {"email": best["email"], "confidence": 30, "status": "pattern_only",
+                "pattern": "role", "mode": "role", "note": note,
+                "candidates": candidates}
+    best: dict | None = None
+    rank = {"verified": 4, "catch_all": 3, "unknown": 2, "pattern_only": 2,
+            "invalid": 1}
+    for cand in candidates:
+        verdict = verify_email_smtp(cand["email"], budget_seconds=verify_timeout)
+        status = verdict["status"]
+        if status == "unknown" and verdict.get("mx"):
+            status = "pattern_only"
+        confidence = {"verified": 95, "catch_all": 60, "pattern_only": 30,
+                      "unknown": 20, "invalid": 5}.get(status, 20)
+        entry = {"email": cand["email"], "confidence": confidence,
+                 "status": status, "pattern": "role", "mode": "role",
+                 "note": note, "candidates": candidates, "verify": verdict}
+        if best is None or rank.get(status, 0) > rank.get(best["status"], 0):
+            best = entry
+        if status == "verified":
+            break
+    return best or {"email": "", "confidence": 0, "status": "unknown",
+                    "pattern": "role", "mode": "role", "note": note,
+                    "candidates": candidates}
+
+
+def find_email(first: str, last: str, domain: str, verify: bool = True,
+               verify_timeout: float = 5.0) -> dict:
     """Best-guess email for a person at a domain.
 
     Returns {email, confidence 0-100, status, pattern} where status is one of
     verified | catch_all | pattern_only | invalid | unknown.
+
+    When BOTH first and last are blank there is no person to guess for, so
+    this switches to role mode (find_role_emails) instead of generating
+    malformed candidates like ".@domain".
     """
     domain = (domain or "").lower().strip()
     if domain.startswith(("http://", "https://")):
         domain = urlparse(domain).hostname or domain
+    if not _clean(first) and not _clean(last):
+        return find_role_emails(domain, verify=verify, verify_timeout=verify_timeout)
     candidates = generate_candidates(first, last, domain)
     if not candidates:
         return {"email": "", "confidence": 0, "status": "unknown", "pattern": ""}
@@ -220,7 +286,7 @@ def find_email(first: str, last: str, domain: str, verify: bool = True) -> dict:
         return {"email": best["email"], "confidence": base_conf,
                 "status": "pattern_only", "pattern": best["pattern"],
                 "candidates": candidates}
-    verdict = verify_email_smtp(best["email"])
+    verdict = verify_email_smtp(best["email"], budget_seconds=verify_timeout)
     status = verdict["status"]
     confidence = {"verified": 95, "catch_all": 60, "invalid": 5,
                   "unknown": base_conf}.get(status, base_conf)

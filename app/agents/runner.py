@@ -413,6 +413,17 @@ def _handle_prospect(task: dict) -> dict:
     return {"leads_created": created, "query": query}
 
 
+def _handle_lead_hunt(task: dict) -> dict:
+    payload = task.get("payload") or {}
+    segment_id = payload.get("segment_id")
+    if not segment_id:
+        raise ValueError("lead_hunt requires payload.segment_id")
+    from app.search.parallel_hunt import run_hunt
+
+    return run_hunt(int(segment_id), engines=payload.get("engines"),
+                    task_id=task["id"])
+
+
 def _handle_project_research(task: dict) -> dict:
     payload = task.get("payload") or {}
     project_id = payload.get("project_id")
@@ -442,6 +453,7 @@ _HANDLERS = {
     "prospect": _handle_prospect,
     "project_research": _handle_project_research,
     "website_index": _handle_website_index,
+    "lead_hunt": _handle_lead_hunt,
 }
 
 

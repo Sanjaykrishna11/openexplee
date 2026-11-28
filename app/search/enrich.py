@@ -64,6 +64,16 @@ def enrich_company(name_or_url: str, provider=None) -> dict:
                         result["name"] = page["title"].split("|")[0].strip()
             except Exception:  # noqa: BLE001 - offline/unreachable is a normal outcome
                 page_text = ""
+        if len(page_text.strip()) < 200:
+            # Thin/JS-rendered page: retry through the Jina Reader fallback
+            # and use its markdown when it yields more text.
+            try:
+                from app.crawl.crawler import fetch_url_text
+                jina_text = fetch_url_text(url)
+                if len(jina_text.strip()) > len(page_text.strip()):
+                    page_text = jina_text
+            except Exception:  # noqa: BLE001 - fallback must never break enrich
+                pass
     if page_text:
         result["emails"] = find_emails(page_text)
         result["phones"] = find_phones(page_text)

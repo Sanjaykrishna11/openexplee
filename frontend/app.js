@@ -921,17 +921,336 @@ function researchCardHtml(project) {
   h += '<p class="small muted" style="margin:14px 0 0">Note: the suggested segment draft from this research appears under <a href="#/segments">Segments</a> to approve or edit.</p></div>';
   return h;
 }
+
+/* ---------- V3 shared helpers: research bind, hunt, smart Q&A / onboarding ---------- */
+function bindResearchBtn(id) {
+  const researchBtn = document.getElementById('research-run');
+  if (!researchBtn || researchBtn.dataset.bound) return researchBtn;
+  researchBtn.dataset.bound = '1';
+  researchBtn.addEventListener('click', async function () {
+    await withBusy(researchBtn, async function () {
+      try {
+        await apiPost('/api/projects/' + encodeURIComponent(id) + '/research', {});
+        toast('Research started — watch this page, it refreshes when done', 'success');
+        route();
+        pollResearch(id);
+      } catch (err) { toast('Research failed to start: ' + err.message, 'error'); }
+    });
+  });
+  return researchBtn;
+}
+
+function huntEngineLabel(v) {
+  const map = { jobspy: 'JobSpy', google: 'Google', linkedin: 'LinkedIn', indeed: 'Indeed', serp: 'Serp', exa: 'Exa', tavily: 'Tavily', brave: 'Brave' };
+  const k = String(v || '').toLowerCase();
+  return map[k] || (v ? String(v).charAt(0).toUpperCase() + String(v).slice(1) : 'Engine');
+}
+function huntPanelHtml(segId, enginesOptions) {
+  const opts = Array.isArray(enginesOptions) ? enginesOptions : [];
+  const chips = opts.length ? opts.map(function (o) {
+    const sel = !!o.selected;
+    return '<button type="button" class="btn ' + (sel ? 'btn-primary' : 'btn-secondary') + ' btn-sm" data-hunt-engine="' + escAttr(o.value) + '" aria-pressed="' + sel + '">' + esc(o.label || o.value) + '</button>';
+  }).join('') : '<span class="small muted">All available engines will run.</span>';
+  const segSelect = segId ? '' : '<div class="field" style="margin-bottom:10px"><label>Segment</label><select class="input hunt-seg-select"><option value="">Select a segment</option></select></div>';
+  return '<div class="card section hunt-panel" data-hunt-panel="' + escAttr(segId || '') + '"><div class="section-head"><h3>Find Leads Automatically</h3></div>' +
+    '<p class="small muted">Run the hunt engines for a segment — progress and verified counts appear here as they land.</p>' +
+    segSelect +
+    '<div class="row-actions" data-hunt-engines style="margin-bottom:10px">' + chips + '</div>' +
+    '<button type="button" class="btn btn-primary" data-hunt-run>Find Leads Now</button>' +
+    '<div data-hunt-progress hidden style="margin-top:12px"><div class="row-actions"></div></div>' +
+    '<div data-hunt-result style="margin-top:12px"></div></div>';
+}
+function wireHunt(panelEl, getSegmentId) {
+  if (!panelEl) return;
+  panelEl.querySelectorAll('[data-hunt-engine]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(on));
+      b.className = 'btn ' + (on ? 'btn-primary' : 'btn-secondary') + ' btn-sm';
+    });
+  });
+  const run = async function () {
+    const segId = typeof getSegmentId === 'function' ? getSegmentId() : panelEl.dataset.huntPanel;
+    const resultEl = panelEl.querySelector('[data-hunt-result]');
+    const progressEl = panelEl.querySelector('[data-hunt-progress]');
+    const chipsRow = progressEl ? progressEl.querySelector('.row-actions') : null;
+    if (!segId) { if (resultEl) resultEl.innerHTML = '<div class="inline-notice"><span class="pill warning">No segment</span><div style="flex:1">Select a segment first.</div></div>'; return; }
+    const selected = Array.from(panelEl.querySelectorAll('[data-hunt-engine][aria-pressed="true"]')).map(function (b) { return b.dataset.huntEngine; });
+    const btn = panelEl.querySelector('[data-hunt-run]');
+    await withBusy(btn, async function () {
+      try {
+        if (progressEl) progressEl.hidden = false;
+        if (chipsRow) chipsRow.innerHTML = '';
+        if (resultEl) resultEl.innerHTML = '<p class="small muted">Hunt queued…</p>';
+        const res = await apiPost('/api/segments/' + encodeURIComponent(segId) + '/hunt', { engines: selected });
+        const taskId = res && res.task_id;
+        if (!taskId) { if (resultEl) resultEl.innerHTML = '<p class="small muted">' + esc((res && res.message) || 'Hunt started.') + '</p>'; return; }
+        const counts = {};
+        const renderProgress = function () {
+          if (chipsRow) chipsRow.innerHTML = Object.keys(counts).map(function (k) { return '<span class="chip">' + esc(k) + ': ' + esc(counts[k]) + '</span>'; }).join('');
+        };
+        let task = null;
+        for (let i = 0; i < 90; i++) {
+          await new Promise(function (r) { setTimeout(r, 2000); });
+          let tr = null;
+          try { tr = await apiGet('/api/tasks/' + encodeURIComponent(taskId)); } catch (e) { continue; }
+          task = (tr && tr.task) || tr;
+          let logs = task && Array.isArray(task.logs) ? task.logs : [];
+          if (!logs.length) { try { const lr = await apiGet('/api/tasks/' + encodeURIComponent(taskId) + '/logs'); logs = asArray(lr, ['logs', 'items']); } catch (e) { /* logs optional */ } }
+          logs.forEach(function (l) {
+            const msg = typeof l === 'string' ? l : (l && l.message) || '';
+            if (msg.indexOf('PROGRESS ') === 0) {
+              try {
+                const ev = JSON.parse(msg.slice(9));
+                if (ev.engine === '_pipeline') counts[ev.stage === 'verify' ? 'Verified emails' : huntEngineLabel(ev.stage || 'Pipeline')] = ev.count;
+                else if (ev.engine) counts[huntEngineLabel(ev.engine)] = ev.count;
+              } catch (e) { /* ignore malformed progress line */ }
+            }
+          });
+          renderProgress();
+          const st = String((task && task.status) || '');
+          if (['done', 'completed', 'success', 'succeeded'].indexOf(st) >= 0) break;
+          if (['failed', 'error', 'cancelled'].indexOf(st) >= 0) {
+            if (resultEl) resultEl.innerHTML = errorPanel(new Error('Hunt task ' + st + (task && task.error ? ': ' + task.error : '')));
+            return;
+          }
+          task = null;
+        }
+        const result = task ? parseJsonField(task.result, task.result) : null;
+        if (!result || typeof result !== 'object') { if (resultEl) resultEl.innerHTML = '<p class="small muted">Hunt finished — open Leads to see the results.</p>'; return; }
+        const sources = Array.isArray(result.sources) ? result.sources : [];
+        const sourceChips = sources.map(function (src) { return '<span class="chip">' + esc(huntEngineLabel(src.engine)) + ': ' + esc(src.count !== undefined ? src.count : (src.status || '')) + '</span>'; }).join('');
+        const msgHtml = result.message ? '<div class="small" style="margin-top:8px">' + esc(result.message) + '</div>' : '';
+        if (resultEl) {
+          if (result.inserted === 0) resultEl.innerHTML = '<div class="inline-notice"><span class="pill warning">No new leads</span><div style="flex:1">' + (sourceChips ? '<div class="row-actions">' + sourceChips + '</div>' : '') + msgHtml + '</div></div>';
+          else resultEl.innerHTML = (sourceChips ? '<div class="row-actions">' + sourceChips + '</div>' : '') + msgHtml + '<p class="small muted" style="margin-top:8px">' + esc(result.inserted !== undefined ? result.inserted + ' lead(s) added' : '') + (result.verified_emails !== undefined ? ' · ' + result.verified_emails + ' verified email(s)' : '') + (result.total_leads !== undefined ? ' · ' + result.total_leads + ' total' : '') + '</p>';
+        }
+        toast(result.message || 'Hunt complete', 'success');
+      } catch (e) { if (resultEl) resultEl.innerHTML = errorPanel(e); }
+    });
+  };
+  const runBtn = panelEl.querySelector('[data-hunt-run]');
+  if (runBtn) runBtn.addEventListener('click', run);
+  panelEl._runHunt = run;
+  return run;
+}
+
+const _onboardingOpened = {};
+const _smartQaCtx = {};
+function sqAnswerRaw(answers, id) {
+  if (!answers) return '';
+  const v = answers[id];
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'object') return v.value || v.answer || v.custom || '';
+  return v;
+}
+async function saveSmartQaAnswers(projectId, answers, ctx) {
+  ctx = ctx || _smartQaCtx[projectId] || {};
+  const learned = ctx.learned || {};
+  if (answers.goal) {
+    await apiPut('/api/projects/' + encodeURIComponent(projectId) + '/goal', { goal_type: answers.goal, link: answers.link || '', goal_text: '', surface: '' });
+  }
+  if (answers.target) {
+    let segs = ctx.segments || null;
+    if (!segs) { try { segs = asArray(await apiGet('/api/segments' + qs({ project_id: projectId })), ['segments', 'items']); } catch (e) { segs = []; } }
+    const exists = (segs || []).some(function (sg) { return String(sg.name || '').toLowerCase() === String(answers.target).toLowerCase(); });
+    if (!exists) {
+      await apiPost('/api/projects/' + encodeURIComponent(projectId) + '/segments', { name: String(answers.target).slice(0, 80), pain: '', use_case: String(learned.summary || '').slice(0, 300), keywords: [], status: 'draft' });
+    }
+  }
+  await apiPost('/api/projects/' + encodeURIComponent(projectId) + '/onboarding', { status: 'completed', answers: answers });
+}
+function smartQaQuestions(sq) { return sq && Array.isArray(sq.questions) ? sq.questions : []; }
+function sqNormOpt(o) { return typeof o === 'string' ? { value: o, label: o } : (o || {}); }
+function smartQaEnginesOptions(sq, answers) {
+  const q = smartQaQuestions(sq).find(function (x) { return x.id === 'engines'; });
+  let opts = q && Array.isArray(q.options) ? q.options.map(sqNormOpt) : [];
+  const chosen = answers && Array.isArray(answers.engines) ? answers.engines.map(String) : null;
+  if (chosen) opts = opts.map(function (o) { return Object.assign({}, o, { selected: chosen.indexOf(String(o.value)) >= 0 }); });
+  return opts;
+}
+async function loadSmartQa(id, ctx) {
+  ctx = ctx || {};
+  let sq = null;
+  try { sq = await apiGet('/api/projects/' + encodeURIComponent(id) + '/smart-qa'); } catch (e) { return null; }
+  const learned = (sq && sq.learned) || {};
+  const prevCtx = _smartQaCtx[id] || {};
+  _smartQaCtx[id] = { segments: ctx.segments || prevCtx.segments || [], learned: learned, goal: ctx.goal !== undefined && ctx.goal !== null ? ctx.goal : (prevCtx.goal || null), project: ctx.project || prevCtx.project || null };
+  const slot = document.getElementById('smartqa-slot');
+  if (slot) {
+    const answers = (sq.onboarding && sq.onboarding.answers) || {};
+    const questions = smartQaQuestions(sq);
+    const qHtml = questions.map(function (q) {
+      const opts = Array.isArray(q.options) ? q.options.map(sqNormOpt) : [];
+      const preVal = sqAnswerRaw(answers, q.id);
+      const preEngines = q.id === 'engines' && Array.isArray(answers.engines) ? answers.engines.map(String) : [];
+      const chips = opts.map(function (o) {
+        const sel = q.multi ? preEngines.indexOf(String(o.value)) >= 0 || !!o.selected && !answers.engines : String(preVal) === String(o.value);
+        return '<button type="button" class="btn ' + (sel ? 'btn-primary' : 'btn-secondary') + ' btn-sm" data-sq-q="' + escAttr(q.id) + '" data-sq-val="' + escAttr(o.value) + '" data-sq-multi="' + (q.multi ? '1' : '') + '" aria-pressed="' + !!sel + '">' + esc(o.label || o.value) + '</button>' + (o.reason ? '<span class="small muted">' + esc(o.reason) + '</span>' : '');
+      }).join('');
+      let extra = '';
+      if (q.allow_custom) extra += '<input class="input" data-sq-custom="' + escAttr(q.id) + '" placeholder="Or type your own…" value="' + escAttr(q.id === 'target' && preVal && !opts.some(function (o) { return String(o.value) === String(preVal); }) ? preVal : '') + '" style="margin-top:8px">';
+      if (q.link_input) extra += '<input class="input" data-sq-link placeholder="Link (booking / signup page)" value="' + escAttr(answers.link || '') + '" style="margin-top:8px">';
+      return '<div style="margin-top:14px"><div class="micro-label" style="margin-bottom:6px">' + esc(q.title || q.id) + '</div><div class="row-actions">' + chips + '</div>' + extra + '</div>';
+    }).join('');
+    const icpText = learned.icp ? (typeof learned.icp === 'string' ? learned.icp : profItemText(learned.icp)) : '';
+    slot.innerHTML = '<div class="card section" id="smartqa-card"><div class="section-head"><h3>What the AI learned</h3></div>' +
+      (learned.summary ? '<p class="small">' + esc(learned.summary) + '</p>' : '<p class="small muted">No research summary yet — run research in Step 1.</p>') +
+      (Array.isArray(learned.services) && learned.services.length ? '<div class="row-actions" style="margin-top:8px">' + learned.services.map(function (sv) { return '<span class="chip">' + esc(profItemText(sv)) + '</span>'; }).join('') + '</div>' : '') +
+      (icpText ? '<p class="small muted" style="margin-top:8px">ICP: ' + esc(icpText) + '</p>' : '') +
+      qHtml +
+      '<div id="smartqa-error"></div><div class="row-actions" style="margin-top:14px"><button type="button" class="btn btn-primary" id="sq-save">Save answers</button></div></div>';
+    slot.querySelectorAll('[data-sq-q]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.dataset.sqMulti) {
+          const on = b.getAttribute('aria-pressed') !== 'true';
+          b.setAttribute('aria-pressed', String(on)); b.className = 'btn ' + (on ? 'btn-primary' : 'btn-secondary') + ' btn-sm';
+        } else {
+          slot.querySelectorAll('[data-sq-q="' + b.dataset.sqQ + '"]').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); x.className = 'btn btn-secondary btn-sm'; });
+          b.setAttribute('aria-pressed', 'true'); b.className = 'btn btn-primary btn-sm';
+        }
+      });
+    });
+    const saveBtn = document.getElementById('sq-save');
+    if (saveBtn) saveBtn.addEventListener('click', async function () {
+      await withBusy(saveBtn, async function () {
+        try {
+          const pick = function (qid) { const el = slot.querySelector('[data-sq-q="' + qid + '"][aria-pressed="true"]'); return el ? el.dataset.sqVal : ''; };
+          const custom = slot.querySelector('[data-sq-custom="target"]');
+          const linkEl = slot.querySelector('[data-sq-link]');
+          const answers2 = {
+            target: (custom && custom.value.trim()) || pick('target'),
+            goal: pick('goal'),
+            link: linkEl ? linkEl.value.trim() : '',
+            engines: Array.from(slot.querySelectorAll('[data-sq-q="engines"][aria-pressed="true"]')).map(function (x) { return x.dataset.sqVal; }),
+          };
+          await saveSmartQaAnswers(id, answers2);
+          toast('Answers saved', 'success'); route();
+        } catch (err) { const eEl = document.getElementById('smartqa-error'); if (eEl) eEl.innerHTML = errorPanel(err); }
+      });
+    });
+  }
+  return sq;
+}
+function maybeOpenOnboarding(project, smartQa, opts) {
+  if (!project || !smartQa) return false;
+  const pid = String(project.id);
+  if (project.onboarding_status) return false;
+  const ctx = _smartQaCtx[pid] || {};
+  const hasGoal = opts && opts.hasGoal !== undefined ? opts.hasGoal : !!ctx.goal;
+  if (hasGoal) return false;
+  if (_onboardingOpened[pid]) return false;
+  const questions = smartQaQuestions(smartQa);
+  if (!questions.length) return false;
+  _onboardingOpened[pid] = true;
+  const answers0 = (smartQa.onboarding && smartQa.onboarding.answers) || {};
+  const state = { step: 0, target: sqAnswerRaw(answers0, 'target') || '', goal: sqAnswerRaw(answers0, 'goal') || '', link: answers0.link || '', engines: Array.isArray(answers0.engines) ? answers0.engines.map(String) : smartQaEnginesOptions(smartQa, null).filter(function (o) { return o.selected; }).map(function (o) { return String(o.value); }) };
+  const totalSteps = questions.length + 1;
+  let m = null;
+  const render = function () {
+    const isReview = state.step >= questions.length;
+    const label = isReview ? 'Review' : 'Question ' + (state.step + 1) + ' of ' + questions.length;
+    let body = '';
+    if (isReview) {
+      body = '<div class="small"><div style="margin-bottom:8px"><strong>Target:</strong> ' + esc(state.target || '—') + '</div><div style="margin-bottom:8px"><strong>Goal:</strong> ' + esc(state.goal || '—') + (state.link ? ' · ' + esc(state.link) : '') + '</div><div><strong>Engines:</strong> ' + esc(state.engines.join(', ') || '—') + '</div></div>';
+    } else {
+      const q = questions[state.step];
+      const cur = q.id === 'target' ? state.target : (q.id === 'goal' ? state.goal : '');
+      body = '<div class="micro-label" style="margin-bottom:8px">' + esc(q.title || q.id) + '</div>' +
+        (Array.isArray(q.options) ? q.options.map(sqNormOpt).map(function (o) {
+          const sel = q.multi ? state.engines.indexOf(String(o.value)) >= 0 : String(cur) === String(o.value);
+          return '<div style="margin-bottom:8px"><button type="button" class="btn ' + (sel ? 'btn-primary' : 'btn-secondary') + '" style="width:100%;text-align:left" data-wiz-opt="' + escAttr(o.value) + '">' + esc(o.label || o.value) + '</button>' + (o.reason ? '<div class="small muted">' + esc(o.reason) + '</div>' : '') + '</div>';
+        }).join('') : '') +
+        (q.allow_custom ? '<input class="input" id="wiz-custom" placeholder="Or type your own…" value="' + escAttr(q.id === 'target' && cur && !(q.options || []).map(sqNormOpt).some(function (o) { return String(o.value) === String(cur); }) ? cur : '') + '">' : '') +
+        (q.link_input ? '<input class="input" id="wiz-link" placeholder="Link (booking / signup page)" value="' + escAttr(state.link) + '" style="margin-top:8px">' : '') +
+        '<div id="wiz-error"></div>';
+    }
+    const html = '<div class="modal-head"><h3>Set up ' + esc(project.name || 'project') + '</h3><div class="spacer"></div><span class="pill info">' + esc(isReview ? 'Review' : label) + '</span></div>' +
+      '<p class="small muted">' + esc(isReview ? 'Review' : label) + (isReview ? ' — step ' + totalSteps + ' of ' + totalSteps : '') + '</p>' + body +
+      '<div class="row-actions" style="margin-top:16px"><button type="button" class="btn btn-ghost" id="wiz-skip">Skip for now</button><div class="spacer"></div>' +
+      '<button type="button" class="btn btn-secondary" id="wiz-back"' + (state.step === 0 ? ' disabled' : '') + '>Back</button>' +
+      (isReview ? '<button type="button" class="btn btn-primary" id="wiz-confirm">Start finding leads</button>' : '<button type="button" class="btn btn-primary" id="wiz-next">Next</button>') + '</div>';
+    if (!m) { m = openModal(html); } else { m.innerHTML = html; }
+    m.querySelectorAll('[data-wiz-opt]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        const q = questions[state.step]; const v = b.dataset.wizOpt;
+        if (q.multi || q.id === 'engines') { const i = state.engines.indexOf(v); if (i >= 0) state.engines.splice(i, 1); else state.engines.push(v); }
+        else if (q.id === 'goal') state.goal = v; else state.target = v;
+        render();
+      });
+    });
+    const skip = document.getElementById('wiz-skip');
+    if (skip) skip.addEventListener('click', async function () {
+      try { await apiPost('/api/projects/' + encodeURIComponent(pid) + '/onboarding', { status: 'skipped', answers: {} }); } catch (e) { /* server flag is best-effort on skip */ }
+      closeModal();
+    });
+    const back = document.getElementById('wiz-back');
+    if (back) back.addEventListener('click', function () { if (state.step > 0) { state.step--; render(); } });
+    const next = document.getElementById('wiz-next');
+    if (next) next.addEventListener('click', function () {
+      const q = questions[state.step];
+      const custom = document.getElementById('wiz-custom');
+      if (custom && custom.value.trim() && q.id === 'target') state.target = custom.value.trim();
+      const linkEl = document.getElementById('wiz-link');
+      if (linkEl) state.link = linkEl.value.trim();
+      let ok = true;
+      if (q.id === 'target') ok = !!state.target;
+      else if (q.id === 'goal') ok = !!state.goal;
+      else if (q.id === 'engines' || q.multi) ok = state.engines.length >= 1;
+      if (!ok) { const eEl = document.getElementById('wiz-error'); if (eEl) eEl.innerHTML = errorPanel(new Error('Pick an option or type your own answer first.')); return; }
+      state.step++; render();
+    });
+    const confirm = document.getElementById('wiz-confirm');
+    if (confirm) confirm.addEventListener('click', async function () {
+      await withBusy(confirm, async function () {
+        try {
+          await saveSmartQaAnswers(pid, { target: state.target, goal: state.goal, link: state.link, engines: state.engines.slice() });
+          closeModal();
+          try { localStorage.setItem('oe_project_step_' + pid, '3'); } catch (e) { /* private mode */ }
+          toast("You're set — hit Find Leads Now in Step 3", 'success');
+          route();
+        } catch (err) { toast('Setup failed: ' + err.message, 'error'); }
+      });
+    });
+  };
+  render();
+  return true;
+}
+
 async function pollResearch(id) {
-  for (let i = 0; i < 20; i++) {
+  let p = null;
+  for (let i = 0; i < 45; i++) {
     await new Promise(function (r) { setTimeout(r, 3000); });
     if (parseHash().name !== 'project' || String(parseHash().param) !== String(id)) return;
-    let p = null;
     try { p = await apiGet('/api/projects/' + encodeURIComponent(id)); } catch (e) { return; }
     if (p && p.project) p = p.project;
     const st = p ? String(p.research_status || '') : '';
     if (st !== 'running' && st !== 'pending') break;
   }
-  if (parseHash().name === 'project' && String(parseHash().param) === String(id)) route();
+  if (!(parseHash().name === 'project' && String(parseHash().param) === String(id))) return;
+  if (!p) { route(); return; }
+  const card = document.getElementById('research-card');
+  if (!card) { route(); return; }
+  card.outerHTML = researchCardHtml(p);
+  const step1Btn = view().querySelector('[data-step="1"]');
+  if (step1Btn) {
+    const pills = step1Btn.querySelectorAll('.pill');
+    const statusPillEl = pills[pills.length - 1];
+    if (statusPillEl) {
+      const done = String(p.research_status || '') === 'done';
+      statusPillEl.textContent = done ? 'Done' : 'To do';
+      statusPillEl.className = 'pill' + (done ? ' success' : '');
+    }
+    if (step1Btn.classList.contains('active')) {
+      const stEl = document.getElementById('step-status');
+      if (stEl) stEl.textContent = String(p.research_status || '') === 'done' ? 'Research done — profile updated from the latest crawl.' : 'Research finished with status: ' + (p.research_status || 'unknown');
+    }
+  }
+  bindResearchBtn(id);
+  try {
+    const sq = await loadSmartQa(id);
+    if (sq) maybeOpenOnboarding(p, sq);
+  } catch (e) { /* onboarding is best-effort after research */ }
 }
 
 ROUTES.project = async function (id) {
@@ -1088,6 +1407,7 @@ ROUTES.project = async function (id) {
 
   /* ---- Step 2 panel: goal editor + segment builder entry points ---- */
   const panel2 = '<div class="step-panel" id="panel-step2"' + (activeStep === 2 ? '' : ' hidden') + '>' +
+    '<div id="smartqa-slot"></div>' +
     '<div class="card section" id="goal-card" style="max-width:720px"><h3 style="margin-bottom:4px">Goal</h3>' +
     '<p class="small muted">Set the ONE conversion goal for this project. Outreach pulls its link from here.</p>' +
     (goalErr ? errorPanel(goalErr) :
@@ -1111,6 +1431,7 @@ ROUTES.project = async function (id) {
 
   /* ---- Step 3 panel: project leads + Find Emails + CSV export ---- */
   const panel3 = '<div class="step-panel" id="panel-step3"' + (activeStep === 3 ? '' : ' hidden') + '>' +
+    '<div id="hunt-slot-3"></div>' +
     '<div class="card section"><div class="section-head"><h3>Project leads</h3><div class="spacer"></div>' +
     '<a class="btn btn-secondary btn-sm" href="/api/leads/export.csv' + qs({ project_id: id }) + '" download>Export CSV</a>' +
     '<a class="btn btn-primary btn-sm" href="#/leads">Open Leads</a></div>' +
@@ -1125,7 +1446,8 @@ ROUTES.project = async function (id) {
     fieldHtml('fe-first', 'First name', '<input class="input" id="fe-first" autocomplete="off">') +
     fieldHtml('fe-last', 'Last name', '<input class="input" id="fe-last" autocomplete="off">') +
     fieldHtml('fe-domain', 'Domain *', '<input class="input" id="fe-domain" required placeholder="company.com" value="' + escAttr(project.domain || '') + '">') +
-    '</div><div id="fe-result" style="margin-bottom:10px"></div><button class="btn btn-primary" type="submit">Find email</button></form></div></div>';
+    '</div><div id="fe-result" style="margin-bottom:10px"></div><button class="btn btn-primary" type="submit">Find email</button></form>' +
+    '<p class="small muted" style="margin-top:10px">Tip: leave both names blank to look up role addresses (contact@, hello@, info@, support@) for the domain.</p></div></div>';
 
   /* ---- Step 4 panel: mailbox binding + sequences + approve/send entries ---- */
   const panel4 = '<div class="step-panel" id="panel-step4"' + (activeStep === 4 ? '' : ' hidden') + '>' +
@@ -1281,7 +1603,15 @@ ROUTES.project = async function (id) {
         surface: document.getElementById('goal-surface').value.trim(),
       };
       await withBusy(btn, async function () {
-        try { await apiSave('/api/projects/' + encodeURIComponent(id) + '/goal', body); toast('Goal saved', 'success'); }
+        try {
+          await apiSave('/api/projects/' + encodeURIComponent(id) + '/goal', body);
+          toast('Goal saved', 'success');
+          const activeBtn = view().querySelector('[data-step="2"]');
+          if (activeBtn && activeBtn.classList.contains('active')) {
+            const stEl = document.getElementById('step-status');
+            if (stEl) stEl.textContent = 'Goal set (' + selectedType + ') · ' + segments.length + ' segment(s) for this project';
+          }
+        }
         catch (err) { document.getElementById('goal-error').innerHTML = errorPanel(err); }
       });
     });
@@ -1302,14 +1632,16 @@ ROUTES.project = async function (id) {
           verify: true,
         });
         const results = (r && Array.isArray(r.results)) ? r.results : (r ? [r] : []);
+        const noteX = results.find(function (x) { return x && (x.mode === 'role' || x.note); });
+        const noteHtml = noteX && noteX.note ? '<p class="small muted" style="margin-bottom:8px">' + esc(noteX.note) + '</p>' : '';
         out.innerHTML = results.length
-          ? results.map(function (x) {
+          ? noteHtml + (results.map(function (x) {
               const em = x.email || x.address || '';
               if (!em) return '';
               return '<div class="list-row"><span class="mono" style="flex:1">' + esc(em) + '</span>' +
                 (x.confidence !== undefined && x.confidence !== null ? '<span class="pill info">' + esc(x.confidence) + (typeof x.confidence === 'number' && x.confidence <= 100 ? '' : '') + '</span>' : '') +
                 (x.status ? statusPill(x.status) : '') + '</div>';
-            }).join('') || '<p class="small muted">No email found for that name + domain.</p>'
+            }).join('') || '<p class="small muted">No email found for that name + domain.</p>')
           : '<p class="small muted">No email found for that name + domain.</p>';
       } catch (err) { out.innerHTML = errorPanel(err); }
     });
@@ -1339,18 +1671,21 @@ ROUTES.project = async function (id) {
   if (delProjBtn) delProjBtn.addEventListener('click', function () { deleteProjectFlow(project); });
   const bindBtn = document.getElementById('proj-bind-email');
   if (bindBtn) bindBtn.addEventListener('click', function () { projectFormModal(project); });
-  const researchBtn = document.getElementById('research-run');
-  if (researchBtn) researchBtn.addEventListener('click', async function () {
-    await withBusy(researchBtn, async function () {
-      try {
-        await apiPost('/api/projects/' + encodeURIComponent(id) + '/research', {});
-        toast('Research started — watch this page, it refreshes when done', 'success');
-        route();
-        pollResearch(id);
-      } catch (err) { toast('Research failed to start: ' + err.message, 'error'); }
-    });
-  });
+  bindResearchBtn(id);
   if (project.research_status === 'running') pollResearch(id);
+  loadSmartQa(id, { segments: segments, goal: goal, project: project }).then(function (sq) {
+    if (!sq) return;
+    const huntSlot = document.getElementById('hunt-slot-3');
+    if (huntSlot) {
+      const answers = (sq.onboarding && sq.onboarding.answers) || {};
+      huntSlot.innerHTML = huntPanelHtml('', smartQaEnginesOptions(sq, answers));
+      const panel = huntSlot.querySelector('.hunt-panel');
+      const sel = panel ? panel.querySelector('.hunt-seg-select') : null;
+      if (sel) sel.innerHTML = '<option value="">Select a segment</option>' + segments.map(function (sg) { return '<option value="' + escAttr(sg.id) + '">' + esc(sg.name) + '</option>'; }).join('');
+      if (panel) wireHunt(panel, function () { return sel ? sel.value : ''; });
+    }
+    maybeOpenOnboarding(project, sq, { hasGoal: !!goal });
+  });
 };
 
 /* ---------- Segments ---------- */
@@ -1390,9 +1725,10 @@ ROUTES.segment = async function (id) {
       }).join('') : '<p class="small muted">None yet — add one below.</p>') +
       '</div><div class="row-actions" style="margin-top:10px"><input class="input" style="flex:1" data-add-input="' + kind + '" placeholder="One criterion per line, plain language" aria-label="New criterion"><button class="btn btn-secondary btn-sm" data-add="' + kind + '">Add</button></div></div>';
   };
-  view().innerHTML = pageHead(seg.name || 'Segment', 'Tune targeting, then run the lead search.', '<button class="btn btn-primary" id="seg-search">Run Search</button>') +
+  view().innerHTML = pageHead(seg.name || 'Segment', 'Tune targeting, then run the lead search.', '<button class="btn btn-primary" id="seg-search">Find Leads Automatically</button>') +
     '<div class="row-actions" style="margin-bottom:16px">' + statusPill(seg.status) +
     '<span class="muted small">Search provider status: <span id="search-status">checking…</span></span></div>' +
+    '<div id="hunt-slot"></div>' +
     '<div id="seg-error"></div>' +
     '<div class="split-1fr1fr section">' + criteriaCard('Who we want (positive criteria)', pos, 'positive') + criteriaCard('Who we exclude (negative criteria)', neg, 'negative') + '</div>' +
     '<div class="card section"><h3 style="margin-bottom:12px">Definition &amp; hunt loop</h3><form id="seg-form"><div class="grid grid-2">' +
@@ -1455,14 +1791,27 @@ ROUTES.segment = async function (id) {
     const el = document.getElementById('search-status');
     if (el) el.textContent = 'unavailable (' + e.message + ')';
   });
-  document.getElementById('seg-search').addEventListener('click', async function () {
-    const btn = this;
-    await withBusy(btn, async function () {
+  (async function () {
+    let enginesOptions = [];
+    if (seg.project_id) {
       try {
-        const res = await apiPost('/api/segments/' + encodeURIComponent(id) + '/search', {});
-        toast('Search started' + (res && res.task_id ? ' (task #' + res.task_id + ')' : ''), 'success');
-      } catch (e) { document.getElementById('seg-error').innerHTML = errorPanel(e); }
-    });
+        const sq = await apiGet('/api/projects/' + encodeURIComponent(seg.project_id) + '/smart-qa');
+        enginesOptions = smartQaEnginesOptions(sq, (sq.onboarding && sq.onboarding.answers) || {});
+      } catch (e) { enginesOptions = []; }
+    }
+    const huntSlot = document.getElementById('hunt-slot');
+    if (huntSlot) {
+      huntSlot.innerHTML = huntPanelHtml(id, enginesOptions);
+      wireHunt(huntSlot.querySelector('.hunt-panel'), function () { return id; });
+    }
+  })();
+  document.getElementById('seg-search').addEventListener('click', function () {
+    const panel = view().querySelector('.hunt-panel');
+    if (panel) {
+      panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (typeof panel._runHunt === 'function') panel._runHunt();
+      else { const rb = panel.querySelector('[data-hunt-run]'); if (rb) rb.click(); }
+    }
   });
   document.getElementById('seg-form').addEventListener('submit', async function (e) {
     e.preventDefault();
@@ -1640,17 +1989,53 @@ ROUTES.outreach = async function () {
       '<form id="seq-form">' +
       fieldHtml('seq-seg', 'Segment *', '<select class="input" id="seq-seg">' + (segments.map(function (s) { return '<option value="' + esc(s.id) + '">' + esc(s.name) + '</option>'; }).join('') || '<option value="">No segments — create one first</option>') + '</select>') +
       fieldHtml('seq-name', 'Sequence name *', '<input class="input" id="seq-name" required placeholder="e.g. Cold intro — clinics">') +
-      fieldHtml('seq-steps', 'Steps (JSON list)', '<textarea class="input mono" id="seq-steps" rows="6">[\n  {"delay_days": 0, "subject": "Quick idea for {{company}}", "body_template": "Hi {{name}}, ..."}\n]</textarea>', 'Each step: delay_days, subject, body_template. Max 5 steps. Templates may use {{name}} and {{company}}.') +
+      '<div class="field"><label>Steps</label><div id="seq-steps-rows"></div>' +
+      '<div class="helper">Each step: delay in days, subject, body. Max 5 steps. Templates may use {{name}} and {{company}}.</div></div>' +
+      '<div class="row-actions"><button type="button" class="btn btn-secondary btn-sm" id="seq-add-step">Add step</button>' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="seq-gen-ai">Generate Sequence with AI</button></div>' +
       '<div id="seq-error"></div><div class="row-actions" style="justify-content:flex-end"><button type="button" class="btn btn-secondary" data-close>Cancel</button><button class="btn btn-primary" type="submit">Create sequence</button></div></form>');
     m.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeModal); });
+    const rowsEl = m.querySelector('#seq-steps-rows');
+    const addBtn = m.querySelector('#seq-add-step');
+    const refreshAddBtn = function () { addBtn.disabled = rowsEl.querySelectorAll('.seq-step-row').length >= 5; };
+    const addRow = function (delay, subject, body) {
+      if (rowsEl.querySelectorAll('.seq-step-row').length >= 5) return;
+      const row = document.createElement('div');
+      row.className = 'seq-step-row';
+      row.style.cssText = 'border:1px solid var(--border);padding:10px;margin-bottom:10px';
+      row.innerHTML = '<div class="row-actions" style="align-items:flex-end">' +
+        '<div class="field" style="margin:0;width:110px"><label>Delay (days)</label><input class="input seq-delay" type="number" min="0" value="' + escAttr(delay) + '"></div>' +
+        '<div class="field" style="margin:0;flex:1"><label>Subject</label><input class="input seq-subject" value="' + escAttr(subject) + '" placeholder="Quick idea for {{company}}"></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm seq-remove" aria-label="Remove step">×</button></div>' +
+        '<div class="field" style="margin:8px 0 0"><label>Body</label><textarea class="input seq-body" rows="3">' + esc(body) + '</textarea></div>';
+      row.querySelector('.seq-remove').addEventListener('click', function () { row.remove(); refreshAddBtn(); });
+      rowsEl.appendChild(row);
+      refreshAddBtn();
+    };
+    addRow(0, 'Quick idea for {{company}}', 'Hi {{name}}, ...');
+    addRow(3, 'Following up', 'Hi {{name}}, just floating this back to the top of your inbox — happy to share the idea whenever suits.');
+    addBtn.addEventListener('click', function () { addRow(2, '', ''); });
+    const genBtn = m.querySelector('#seq-gen-ai');
+    genBtn.addEventListener('click', async function () {
+      const segId = document.getElementById('seq-seg').value;
+      if (!segId) { document.getElementById('seq-error').innerHTML = errorPanel(new Error('Select a segment first — AI generation needs a segment.')); return; }
+      await withBusy(genBtn, async function () {
+        try {
+          await apiPost('/api/segments/' + encodeURIComponent(segId) + '/sequences/generate', {});
+          closeModal(); toast('AI sequence created', 'success'); route();
+        } catch (err) { document.getElementById('seq-error').innerHTML = errorPanel(err); }
+      });
+    });
     m.querySelector('#seq-form').addEventListener('submit', async function (e) {
       e.preventDefault();
-      let steps;
-      try { steps = JSON.parse(document.getElementById('seq-steps').value); } catch (err) { document.getElementById('seq-error').innerHTML = errorPanel(new Error('Steps JSON is invalid: ' + err.message)); return; }
+      const steps = Array.from(rowsEl.querySelectorAll('.seq-step-row')).map(function (row) {
+        return { delay_days: Number(row.querySelector('.seq-delay').value) || 0, subject: row.querySelector('.seq-subject').value.trim(), body_template: row.querySelector('.seq-body').value };
+      });
+      if (!steps.some(function (st) { return st.subject; })) { document.getElementById('seq-error').innerHTML = errorPanel(new Error('Add at least 1 step with a subject.')); return; }
       const btn = e.target.querySelector('button[type="submit"]');
       await withBusy(btn, async function () {
         try {
-          await apiPost('/api/outreach/sequences', { segment_id: document.getElementById('seq-seg').value, name: document.getElementById('seq-name').value.trim(), steps: steps, status: 'draft' });
+          await apiPost('/api/outreach/sequences', { segment_id: Number(document.getElementById('seq-seg').value), name: document.getElementById('seq-name').value.trim(), steps: steps, status: 'draft' });
           closeModal(); toast('Sequence created', 'success'); route();
         } catch (err) { document.getElementById('seq-error').innerHTML = errorPanel(err); }
       });
@@ -2373,33 +2758,71 @@ ROUTES.memory = async function () {
 };
 
 /* ---------- Tools catalog ---------- */
-const toolsState = { category: '' };
+const toolsState = { category: '', statusFilter: '' };
 ROUTES.tools = async function () {
   setTitle('Tools');
   view().innerHTML = pageHead('Tools', 'Everything the agents can call — with honest integration status.') + skeletonRows(5);
-  let tools = [], err = null, categories = [];
+  let allTools = [], err = null, categories = [];
   try {
-    const res = await apiGet('/api/tools' + qs({ category: toolsState.category }));
-    tools = asArray(res, ['tools', 'items']);
+    const res = await apiGet('/api/tools');
+    allTools = asArray(res, ['tools', 'items']);
     if (res && Array.isArray(res.categories)) categories = res.categories;
-    if (!categories.length) categories = Array.from(new Set(tools.map(function (t) { return t.category; }).filter(Boolean)));
+    if (!categories.length) categories = Array.from(new Set(allTools.map(function (t) { return t.category; }).filter(Boolean)));
   } catch (e) { err = e; }
+  const counts = { integrated: 0, installable: 0, reference: 0 };
+  allTools.forEach(function (t) { if (counts[t.integration_status] !== undefined) counts[t.integration_status]++; });
+  const tools = allTools.filter(function (t) {
+    if (toolsState.category && t.category !== toolsState.category) return false;
+    if (toolsState.statusFilter === 'integrated') return t.integration_status === 'integrated';
+    if (toolsState.statusFilter === 'keyless') return t.integration_status === 'integrated' && t.api_key_required === false;
+    return true;
+  });
+  const statusChips = [['', 'All'], ['integrated', 'Integrated'], ['keyless', 'Keyless Ready']].map(function (pair) {
+    return '<button class="btn btn-secondary btn-sm filter-chip" data-status-filter="' + pair[0] + '" aria-pressed="' + (toolsState.statusFilter === pair[0]) + '">' + pair[1] + '</button>';
+  }).join('');
   view().innerHTML = pageHead('Tools', 'Everything the agents can call — with honest integration status. Optional external adapters report “not installed” instead of pretending to work.') +
     '<div class="toolbar"><button class="btn btn-secondary btn-sm filter-chip" data-cat="" aria-pressed="' + (!toolsState.category) + '">All categories</button>' +
     categories.map(function (c) { return '<button class="btn btn-secondary btn-sm filter-chip" data-cat="' + escAttr(c) + '" aria-pressed="' + (toolsState.category === c) + '">' + esc(c) + '</button>'; }).join('') + '</div>' +
+    '<div class="toolbar">' + statusChips + '<div class="spacer"></div><span class="small muted">' + counts.integrated + ' integrated · ' + counts.installable + ' installable · ' + counts.reference + ' reference</span></div>' +
     (err ? errorPanel(err, 'route()')
       : tools.length
         ? '<div class="grid grid-3">' + tools.map(function (t) {
             const st = t.status || (t.installed === false ? 'not installed' : (t.available === false ? 'unavailable' : 'available'));
-            return '<div class="card"><div class="section-head"><strong style="color:var(--text)">' + esc(t.name) + '</strong><div class="spacer"></div>' + statusPill(st) + '</div>' +
+            let integPill, integAction = '';
+            if (t.integration_status === 'integrated') integPill = '<span class="pill success">Integrated — Ready</span>';
+            else if (t.integration_status === 'installable') { integPill = '<span class="pill warning">Installable Sidecar</span>'; integAction = '<button class="btn btn-primary btn-sm" data-install="' + escAttr(t.id) + '">Install</button>'; }
+            else if (t.integration_status === 'reference') { integPill = '<span class="pill">Reference Only</span>'; const link = t.github || t.website; if (link) integAction = '<a class="btn btn-secondary btn-sm" href="' + escAttr(link) + '" target="_blank" rel="noopener">View</a>'; }
+            else integPill = statusPill(st);
+            return '<div class="card"><div class="section-head"><strong style="color:var(--text)">' + esc(t.name) + '</strong><div class="spacer"></div>' + integPill + '</div>' +
               (t.description ? '<p class="small muted">' + esc(t.description) + '</p>' : '') +
               '<div class="row-actions">' + (t.category ? '<span class="pill">' + esc(t.category) + '</span>' : '') +
               (t.cost_type ? '<span class="pill">' + esc(t.cost_type) + '</span>' : '') +
-              (t.requires ? '<span class="pill warning">needs: ' + esc(t.requires) + '</span>' : '') + '</div>' +
+              (t.requires ? '<span class="pill warning">needs: ' + esc(t.requires) + '</span>' : '') + integAction + '</div>' +
               (t.detail || t.note ? '<div class="small muted" style="margin-top:8px">' + esc(t.detail || t.note) + '</div>' : '') + '</div>';
           }).join('') + '</div>'
         : emptyState('No tools in this category', 'The tools catalog is served by /api/tools. Try another category, or check back once the tools lane has landed.', '<button class="btn btn-primary" onclick="route()">Reload catalog</button>'));
   view().querySelectorAll('[data-cat]').forEach(function (b) { b.addEventListener('click', function () { toolsState.category = b.dataset.cat; route(); }); });
+  view().querySelectorAll('[data-status-filter]').forEach(function (b) { b.addEventListener('click', function () { toolsState.statusFilter = b.dataset.statusFilter; route(); }); });
+  view().querySelectorAll('[data-install]').forEach(function (b) {
+    b.addEventListener('click', async function () {
+      const toolId = b.dataset.install;
+      await withBusy(b, async function () {
+        try {
+          const r = await apiPost('/api/tools/' + encodeURIComponent(toolId) + '/install', {});
+          if (r && r.manual) {
+            const mm = openModal('<div class="modal-head"><h3>Manual install</h3><div class="spacer"></div><button class="btn btn-ghost btn-sm" data-close>Close</button></div>' +
+              '<p class="small">' + esc(r.message || 'This tool needs a manual install.') + '</p>' +
+              (r.url ? '<div class="row-actions" style="margin-top:12px"><a class="btn btn-primary btn-sm" href="' + escAttr(r.url) + '" target="_blank" rel="noopener">Open official page</a></div>' : ''));
+            mm.querySelectorAll('[data-close]').forEach(function (x) { x.addEventListener('click', closeModal); });
+          } else if (r && r.already_installed) toast(r.message || 'Already installed', 'success');
+          else if (r && r.task_id) {
+            toast(r.message || 'Install started', 'success');
+            (async function () { for (let i = 0; i < 30; i++) { await new Promise(function (rr) { setTimeout(rr, 2000); }); try { const tr = await apiGet('/api/tasks/' + encodeURIComponent(r.task_id)); const t = (tr && tr.task) || tr; const tst = String((t && t.status) || ''); if (['done', 'completed', 'success', 'succeeded', 'failed', 'error', 'cancelled'].indexOf(tst) >= 0) break; } catch (e) { break; } } if (parseHash().name === 'tools') route(); })();
+          } else toast((r && r.message) || 'Install started', 'success');
+        } catch (e) { toast('Install failed: ' + e.message, 'error'); }
+      });
+    });
+  });
 };
 
 /* ---------- Connect / Models: provider cards, connect flows, fallback chain ---------- */

@@ -88,6 +88,27 @@ def generate_sequence(segment_id: int, prov=None) -> dict:
     if segment is None:
         raise ValueError(f"segment {segment_id} not found")
     project = projects_mod.get_project(segment["project_id"]) if segment.get("project_id") else None
+    goal = None
+    profile = None
+    if project is not None:
+        profile = project.get("research_profile") or None
+        try:
+            from . import goal as goal_mod
+            goal = goal_mod.get_goal(project["id"])
+        except Exception:  # noqa: BLE001 - goal is prompt context, never fatal
+            goal = None
+    goal_line = ""
+    if goal:
+        goal_line = (f"\nProject goal: {goal.get('goal_type', '')} — "
+                     f"{goal.get('goal_text', '')}"
+                     + (f" ({goal.get('link')})" if goal.get("link") else "")
+                     + " — every step should move the reader toward this goal.")
+    profile_line = ""
+    if isinstance(profile, dict) and profile:
+        profile_line = (
+            f"\nSender research profile: summary: {profile.get('summary', '')}; "
+            f"ICP: {profile.get('icp', '')}; "
+            f"services: {', '.join(str(s) for s in (profile.get('services') or []))}")
     prompt = (
         "Write a 3-step outreach email sequence for this segment. Return ONLY "
         "JSON {\"name\": str, \"steps\": [{\"delay_days\": int, \"subject\": str, "
@@ -97,6 +118,7 @@ def generate_sequence(segment_id: int, prov=None) -> dict:
         f"use_case: {segment.get('use_case')}\n"
         f"Sending project: {(project or {}).get('name', '')} — "
         f"{(project or {}).get('description', '')}"
+        + goal_line + profile_line
     )
     steps: list[dict] = []
     name = f"Sequence — {segment.get('name', '')}"

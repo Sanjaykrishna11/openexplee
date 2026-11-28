@@ -8,7 +8,8 @@ from ._common import jload, now, rowdict
 _COLS = ("id, user_id, name, website_url, domain, description, status, "
          "services, target_audience, tone_notes, details, "
          "research_status, research_error, research_profile, research_sources, "
-         "researched_at, created_at, updated_at")
+         "researched_at, onboarding_status, onboarding_answers, "
+         "created_at, updated_at")
 
 # Free-text profile fields a caller may set on create/update.
 _PROFILE_FIELDS = ("services", "target_audience", "tone_notes", "details")
@@ -54,6 +55,9 @@ def get_project(project_id: int) -> dict | None:
     d["research_profile"] = profile if isinstance(profile, dict) else None
     sources = jload(d.get("research_sources"), [])
     d["research_sources"] = sources if isinstance(sources, list) else []
+    answers = jload(d.get("onboarding_answers"), {})
+    d["onboarding_answers"] = answers if isinstance(answers, dict) else {}
+    d["onboarding_status"] = d.get("onboarding_status") or ""
     try:
         from app.email import accounts as accounts_mod
         d["email_accounts"] = accounts_mod.list_accounts(

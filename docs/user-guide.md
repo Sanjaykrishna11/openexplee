@@ -181,12 +181,43 @@ Your two jobs:
 Then set the project's **Goal** (what success means: a call, a meeting, a
 signup…) on the project page.
 
+### Smart Q&A and the onboarding wizard (v3)
+
+A new project opens a short **onboarding wizard** — three questions, one
+at a time ("Question 1 of 3"), each pre-filled from what research learned
+about your business:
+
+1. **Who should we target first?** — pick a suggestion or type your own.
+2. **What is your main goal?** — a call, signups, replies, a meeting, or
+   sending people to a link (you can paste the link right there).
+3. **Which channels should the hunt use?** — the hunt engines (below)
+   that fit your business are pre-selected, each with a plain-language
+   reason; toggle any of them on or off.
+
+Not ready? **Skip for now** — nothing is lost, and the same three
+questions stay available on the project page as the **Smart Q&A** card,
+where you can answer or change them any time. Your answers are saved on
+the project and shape the goal, the segment draft and the next hunt.
+
 ## 6. Find leads and prepare outreach
 
 - On an approved segment, run a **search**: the app finds matching
   companies, enriches them, removes duplicates and scores each lead
   0–100 **with a written reason**. Browse them under **Leads** (you can
   export a CSV).
+- **Keyless hunt (v3):** a segment's **Find Leads Automatically** panel
+  runs several free, no-API-key sources **in parallel** — job boards
+  (companies actively hiring), local maps & directories, domain OSINT
+  (published emails), web search, LinkedIn X-Ray (public pages only, no
+  login) and public communities (GitHub / Reddit / YouTube). The panel
+  shows live per-source progress and an honest per-source result
+  (done / empty / unavailable / error). Duplicates across sources are
+  merged, emails are found or role addresses (`contact@`, `hello@`,
+  `info@`, `support@`) are looked up when no person is named, and SMTP
+  verification is capped at 5 seconds per address. If a hunt finds
+  nothing, it says so plainly, names the sources that ran, and suggests
+  adding a free search API key under **Connect AI** (Tavily/Exa free
+  tiers) for more coverage — it never invents leads.
 - Under **Outreach**, generate or write an email **sequence** (first email
   + follow-ups), then **build the outbox**. Every email lands in the
   outbox as *pending approval*.

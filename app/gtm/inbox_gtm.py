@@ -7,6 +7,18 @@ from ._common import jload, parse_json, provider
 REPLY_CATEGORIES = ("interested", "meeting_booked", "objection", "not_interested",
                     "unsubscribe", "out_of_office", "referral", "other")
 
+# SalesGPT-style conversation stage label per reply category (Feat-7).
+STAGE_BY_CATEGORY = {
+    "interested": "Evaluating — interested",
+    "meeting_booked": "Close — meeting booked",
+    "objection": "Objection handling",
+    "not_interested": "End — not interested",
+    "unsubscribe": "End — unsubscribed",
+    "out_of_office": "Paused — out of office",
+    "referral": "Referred — new contact",
+    "other": "Unclassified",
+}
+
 
 def classify_message(message_id: int, prov=None) -> dict | None:
     from app.db import get_conn
@@ -40,6 +52,7 @@ def classify_message(message_id: int, prov=None) -> dict | None:
                            (message_id,)).fetchone()
     out = dict(row)
     out["stage"] = data.get("stage", "")
+    out["stage_label"] = STAGE_BY_CATEGORY.get(category, "Unclassified")
     out["confidence"] = data.get("confidence")
     return out
 
@@ -77,5 +90,6 @@ def list_classified(category: str | None = None, limit: int = 100) -> list[dict]
     for r in rows:
         d = dict(r)
         d["to_addrs"] = jload(d.get("to_addrs"), [])
+        d["stage_label"] = STAGE_BY_CATEGORY.get(d.get("ai_category"), "Unclassified")
         out.append(d)
     return out

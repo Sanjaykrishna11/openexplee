@@ -263,7 +263,7 @@
   {
    "website": null,
    "github": "https://github.com/speedyapply/JobSpy",
-   "install_requirements": "pip install python-jobspy (or its MCP server)",
+   "install_requirements": "Bundled \u2014 installed with the app (requirements.txt)",
    "os_support": [
     "linux",
     "macos",
@@ -281,7 +281,7 @@
    "description": "Scrapes job boards (Indeed, LinkedIn, Glassdoor); also ships an MCP server (mcp-jobspy).",
    "use_case": "Hiring-signal engine: companies actively hiring rank hotter as leads.",
    "category": "Lead Generation & Enrichment",
-   "integration_status": "installable"
+   "integration_status": "integrated"
   },
   {
    "website": null,
@@ -1040,7 +1040,7 @@
    "description": "URL to clean readable text/markdown API; keyless at 20 RPM, free key raises to 500 RPM.",
    "use_case": "Page-reading reference lane for fetch_page-style enrichment.",
    "category": "Website Crawling",
-   "integration_status": "reference"
+   "integration_status": "integrated"
   },
   {
    "website": null,

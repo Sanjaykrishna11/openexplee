@@ -149,6 +149,39 @@ def _fetch_following_redirects(client: httpx.Client, url: str) -> httpx.Response
         f"more than {MAX_REDIRECT_HOPS} redirects starting at {url}")
 
 
+def fetch_url_text(url: str, timeout: float = 8.0) -> str:
+    """Best-effort plain text for one URL. Tries the normal SSRF-guarded
+    fetch first; when the extracted text is thin (< 200 chars — typical of
+    JS-rendered pages) it retries through the keyless Jina Reader
+    (https://r.jina.ai/<url>) and returns that markdown text. Never raises."""
+    from .extract import extract_page
+
+    text = ""
+    try:
+        allowed, _reason = check_url_allowed(url)
+        if allowed:
+            headers = {"User-Agent": USER_AGENT,
+                       "Accept": "text/html,application/xhtml+xml"}
+            with httpx.Client(headers=headers, timeout=timeout,
+                              follow_redirects=False, trust_env=False) as client:
+                resp = _fetch_following_redirects(client, url)
+            if resp.status_code < 400 and len(resp.content) <= MAX_BYTES:
+                text = extract_page(resp.text, url)["text"]
+    except Exception:  # noqa: BLE001 - a failed direct fetch falls through to Jina
+        text = text or ""
+    if len(text.strip()) >= 200:
+        return text
+    try:
+        resp = httpx.get(f"https://r.jina.ai/{url}",
+                         headers={"User-Agent": USER_AGENT},
+                         timeout=10.0, trust_env=False)
+        if resp.status_code < 400 and resp.text and len(resp.text.strip()) > len(text.strip()):
+            return resp.text
+    except Exception:  # noqa: BLE001 - Jina is a fallback, never fatal
+        pass
+    return text
+
+
 def crawl_site(start_url: str, max_pages: int = 25, max_depth: int = 2,
                rate_delay: float = 0.3,
                errors: list[dict] | None = None) -> list[dict]:

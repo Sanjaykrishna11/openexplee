@@ -150,6 +150,13 @@ def get_task_endpoint(task_id: int, user=Depends(get_current_user)):
     return task
 
 
+@router.get("/api/tasks/{task_id}/logs")
+def get_task_logs_endpoint(task_id: int, user=Depends(get_current_user)):
+    if task_store.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    return {"logs": task_store.get_task_logs(task_id)}
+
+
 @router.post("/api/tasks/{task_id}/cancel")
 def cancel_task_endpoint(task_id: int, user=Depends(get_current_user)):
     task = task_store.cancel_task(task_id)

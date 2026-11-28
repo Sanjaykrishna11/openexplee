@@ -192,6 +192,41 @@ token listed in `tests/test_themes.py: REQUIRED_TOKENS` under
 `OE_THEMES` in `js/theme.js`, and add a switcher button. Keep body-text
 contrast ≥ 4.5:1 against `--bg` and `--surface`.
 
+## Keyless parallel hunt (v3, `app/search/`)
+
+- **`parallel_hunt.py`** — `run_hunt(segment_id, engines=None, prov=None,
+  task_id=None, limit_per_source=20)`. Runs the selected engines
+  concurrently (`ThreadPoolExecutor`, max 5 workers, 20s per-source
+  timeout), dedupes by domain → LinkedIn URL → normalised name, then
+  enriches (≤15), finds/verifies emails (≤20; SMTP budget 5s), scores
+  with `score_candidate()` (provider JSON first, deterministic
+  BANT/MEDDIC-style rubric on any failure) and inserts via
+  `leads.create_lead`, respecting existing domains and the segment's
+  `target_lead_count`. Per-source status is one of
+  `done | empty | unavailable | timeout | error`; progress is logged to
+  the task as `PROGRESS {json}` lines (read back via
+  `GET /api/tasks/{id}/logs`). A zero-insert result returns an
+  honest-zero `message` naming the sources and suggesting a free search
+  key. Engines live in the `ENGINE_FUNCS` dict (ids: `jobspy`, `maps`,
+  `osint`, `web`, `linkedin`, `community`) — tests monkeypatch that dict
+  wholesale; never call engines directly in tests.
+- **`tool_selector.py`** — pure, deterministic, no I/O.
+  `engine_catalog()` returns the 6 engines (`{id, label, blurb}`);
+  `select_engines(project, segment)` returns 3–4 `{id, reason}` picks.
+  Signal priority: local (geo + local noun → `maps` first) > ecommerce
+  (`community`, `maps`) > enterprise (200+ size or B2B signals →
+  `linkedin`, `jobspy`) > SaaS/creator (`jobspy`, `community`,
+  `linkedin`, `osint`) > default (`web`, `osint`, `linkedin`, `jobspy`).
+  `app/gtm/onboarding.build_smart_qa()` uses it to pre-select the Q3
+  engine options; the onboarding POST (`set_onboarding`) only persists
+  `onboarding_status`/`onboarding_answers` on the project row — it has
+  no goal/segment side effects.
+- **Email finder notes:** `generate_candidates` skips malformed locals
+  (no `.@domain`); blank first+last names route `find_email` to
+  `find_role_emails` (`mode == "role"`); `verify_email_smtp` takes
+  `budget_seconds=5.0` and returns `unknown` with a timeout note when
+  the budget is exhausted mid-probe.
+
 ## Code conventions (from CONTRACT.md)
 
 - **Stack discipline:** Python 3.12, FastAPI + Pydantic v2, stdlib

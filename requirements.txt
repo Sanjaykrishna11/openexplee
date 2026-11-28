@@ -12,4 +12,5 @@ APScheduler==3.11.3
 beautifulsoup4==4.15.0
 python-multipart==0.0.34
 python-dotenv==1.2.4
-# ddgs  # optional: DuckDuckGo search backend for Lane 4 (pip install ddgs)
+ddgs==9.16.1
+python-jobspy==1.5.0
